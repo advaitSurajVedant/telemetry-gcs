@@ -1,0 +1,27 @@
+// prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// Stores your dynamic UI configurations (e.g., 0x01 = Roll, Pitch, Yaw)
+model PayloadConfig {
+  id          Int      @id @default(autoincrement())
+  commandByte Int      @unique
+  name        String   // e.g., "Attitude" or "BMS Status"
+  structure   String   // Stored as JSON string: [{"key":"roll", "type":"Float32"}, ...]
+  createdAt   DateTime @default(now())
+}
+
+// Stores the actual incoming data
+model TelemetryLog {
+  id          Int      @id @default(autoincrement())
+  timestamp   DateTime @default(now())
+  commandByte Int
+  payloadData String   // Stored as JSON string: {"roll": 12.5, "pitch": -3.2}
+  isSaved     Boolean  @default(true) // Flag if you only want to save specific variables
+}
