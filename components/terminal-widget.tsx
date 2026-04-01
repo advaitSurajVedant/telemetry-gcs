@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useCallback } from "react";
 import { useSerialStore, type TerminalLogEntry } from "@/lib/stores";
 
 export default function TerminalWidget() {
@@ -8,23 +8,26 @@ export default function TerminalWidget() {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Auto-scroll to bottom
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [terminalLog]);
 
+  // Stop mousedown from propagating to react-grid-layout so text can be selected
+  const stopDragPropagation = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+  }, []);
+
   return (
-    <div className="h-full w-full flex flex-col bg-neutral-900 rounded-lg border border-neutral-700 overflow-hidden">
-      <div className="px-3 py-1.5 text-xs font-semibold text-neutral-400 border-b border-neutral-700 shrink-0">
-        Raw Terminal
-      </div>
+    <div className="h-full w-full flex flex-col bg-neutral-900 rounded-b-lg border border-neutral-700 border-t-0 overflow-hidden">
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto p-2 font-mono text-xs leading-5 space-y-0.5"
+        onMouseDown={stopDragPropagation}
+        onPointerDown={stopDragPropagation}
+        className="flex-1 overflow-y-auto p-2 font-mono text-xs leading-5 space-y-0.5 select-text cursor-text"
       >
         {terminalLog.length === 0 && (
-          <div className="text-neutral-600 italic">No data yet…</div>
+          <div className="text-neutral-600 italic select-none">No data yet…</div>
         )}
         {terminalLog.map((entry, i) => (
           <TerminalLine key={i} entry={entry} />

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ResponsiveGridLayout,
   useContainerWidth,
@@ -38,6 +38,8 @@ interface WidgetSizes {
   [id: string]: { width: number; height: number };
 }
 
+const HEADER_HEIGHT = 28;
+
 export default function Dashboard() {
   const loadFromStorage = useSchemaStore((s) => s.loadFromStorage);
   const { containerRef, width: gridWidth } = useContainerWidth();
@@ -46,6 +48,18 @@ export default function Dashboard() {
   const [widgetSizes, setWidgetSizes] = useState<WidgetSizes>({});
   const [showSchemaPanel, setShowSchemaPanel] = useState(false);
   const [nextId, setNextId] = useState(2);
+  const [configuringWidgets, setConfiguringWidgets] = useState<Set<string>>(new Set());
+  const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
+  const armedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Auto-disarm delete after 2s
+  useEffect(() => {
+    if (!armedDeleteId) return;
+    armedTimerRef.current = setTimeout(() => setArmedDeleteId(null), 2000);
+    return () => {
+      if (armedTimerRef.current) clearTimeout(armedTimerRef.current);
+    };
+  }, [armedDeleteId]);
 
   // Load schemas from localStorage on mount
   useEffect(() => {
@@ -109,6 +123,24 @@ export default function Dashboard() {
     });
   };
 
+  const handleDeleteClick = (id: string) => {
+    if (armedDeleteId === id) {
+      removeWidget(id);
+      setArmedDeleteId(null);
+    } else {
+      setArmedDeleteId(id);
+    }
+  };
+
+  const toggleConfig = (id: string) => {
+    setConfiguringWidgets((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   return (
     <div className="flex flex-col h-screen bg-neutral-950 text-neutral-100">
       <ConnectionBar />
@@ -120,23 +152,23 @@ export default function Dashboard() {
         </span>
         <button
           onClick={addChart}
-          className="text-xs bg-neutral-700 hover:bg-neutral-600 text-neutral-200 px-2 py-0.5 rounded"
+          className="text-xs bg-neutral-700 hover:bg-neutral-600 active:bg-neutral-500 active:scale-95 text-neutral-200 px-2.5 py-1 rounded font-medium transition-all duration-100"
         >
           + Chart
         </button>
         <button
           onClick={addTerminal}
-          className="text-xs bg-neutral-700 hover:bg-neutral-600 text-neutral-200 px-2 py-0.5 rounded"
+          className="text-xs bg-neutral-700 hover:bg-neutral-600 active:bg-neutral-500 active:scale-95 text-neutral-200 px-2.5 py-1 rounded font-medium transition-all duration-100"
         >
           + Terminal
         </button>
         <div className="ml-auto">
           <button
             onClick={() => setShowSchemaPanel(!showSchemaPanel)}
-            className={`text-xs px-3 py-1 rounded ${
+            className={`text-xs px-3 py-1 rounded font-medium transition-all duration-100 active:scale-95 ${
               showSchemaPanel
-                ? "bg-blue-600 text-white"
-                : "bg-neutral-700 text-neutral-200 hover:bg-neutral-600"
+                ? "bg-blue-600 text-white hover:bg-blue-500 active:bg-blue-700"
+                : "bg-neutral-700 text-neutral-200 hover:bg-neutral-600 active:bg-neutral-500"
             }`}
           >
             {showSchemaPanel ? "Hide Schemas" : "Schemas"}
@@ -166,31 +198,59 @@ export default function Dashboard() {
             draggableHandle=".drag-handle"
             compactType="vertical"
           >
-            {widgets.map((widget) => (
-              <div key={widget.id} className="relative group">
-                {/* Drag handle + remove button */}
-                <div className="drag-handle absolute top-0 left-0 right-0 h-6 cursor-move z-10 flex items-center justify-between px-2 bg-neutral-800/80 rounded-t-lg opacity-0 group-hover:opacity-100 transition-opacity">
-                  <span className="text-[10px] text-neutral-500">
-                    ⠿ {widget.id}
-                  </span>
-                  <button
-                    onClick={() => removeWidget(widget.id)}
-                    className="text-[10px] text-red-400 hover:text-red-300"
-                  >
-                    ✕
-                  </button>
+            {widgets.map((widget) => {
+              const isArmed = armedDeleteId === widget.id;
+              return (
+                <div key={widget.id} className="flex flex-col h-full">
+                  {/* Unified header: drag-handle + close + title + config */}
+                  <div className="drag-handle flex items-center h-7 px-1 bg-neutral-800 border-b border-neutral-700 rounded-t-lg cursor-move select-none shrink-0 gap-1">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleDeleteClick(widget.id); }}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className={`flex items-center justify-center rounded text-[10px] font-medium transition-all duration-150 active:scale-90 ${
+                        isArmed
+                          ? "bg-red-600 text-white px-1.5 py-0.5 border border-red-500"
+                          : "w-5 h-5 bg-neutral-700 hover:bg-red-600 text-neutral-400 hover:text-white border border-neutral-600 hover:border-red-500"
+                      }`}
+                      title={isArmed ? "Click again to confirm" : "Remove widget"}
+                    >
+                      {isArmed ? "Delete?" : "✕"}
+                    </button>
+                    <span className="flex-1 text-[10px] text-neutral-500 truncate px-1">
+                      ⠿ {widget.type === "chart" ? "Chart" : "Terminal"}
+                    </span>
+                    {widget.type === "chart" && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); toggleConfig(widget.id); }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-medium transition-all duration-100 active:scale-95 ${
+                          configuringWidgets.has(widget.id)
+                            ? "bg-blue-600 text-white border border-blue-500"
+                            : "bg-neutral-700 text-neutral-400 hover:text-neutral-200 border border-neutral-600 hover:bg-neutral-600"
+                        }`}
+                        title="Configure variables"
+                      >
+                        ⚙
+                      </button>
+                    )}
+                  </div>
+                  {/* Widget content */}
+                  <div className="flex-1 min-h-0">
+                    {widget.type === "chart" ? (
+                      <ChartPanel
+                        panelId={widget.id}
+                        width={widgetSizes[widget.id]?.width ?? 400}
+                        height={(widgetSizes[widget.id]?.height ?? 300) - HEADER_HEIGHT}
+                        isConfiguring={configuringWidgets.has(widget.id)}
+                        onToggleConfig={() => toggleConfig(widget.id)}
+                      />
+                    ) : (
+                      <TerminalWidget />
+                    )}
+                  </div>
                 </div>
-                {widget.type === "chart" ? (
-                  <ChartPanel
-                    panelId={widget.id}
-                    width={widgetSizes[widget.id]?.width ?? 400}
-                    height={widgetSizes[widget.id]?.height ?? 300}
-                  />
-                ) : (
-                  <TerminalWidget />
-                )}
-              </div>
-            ))}
+              );
+            })}
           </ResponsiveGridLayout>
         </div>
       </div>

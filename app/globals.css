@@ -16,3 +16,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
 }
+
+/* Lightweight Charts — override built-in tooltip layer if needed */
+.tv-lightweight-charts {
+  font-family: inherit !important;
+}

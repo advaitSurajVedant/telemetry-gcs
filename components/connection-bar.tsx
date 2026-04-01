@@ -1,9 +1,34 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useSerialStore } from "@/lib/stores";
 import { connectSerial, disconnectSerial, sendCommand } from "@/lib/serial-manager";
-import { OUTGOING_COMMANDS } from "@/lib/teensy-protocol";
+import { OUTGOING_COMMANDS, type CommandDef } from "@/lib/teensy-protocol";
+
+/** Command button with visual click feedback */
+function CommandButton({ cmd }: { cmd: CommandDef }) {
+  const [firing, setFiring] = useState(false);
+
+  const handleClick = async () => {
+    setFiring(true);
+    await sendCommand(cmd.id, cmd.defaultValue);
+    setTimeout(() => setFiring(false), 300);
+  };
+
+  return (
+    <button
+      onClick={handleClick}
+      className={`text-xs px-2.5 py-1 rounded font-medium transition-all duration-150 ${
+        firing
+          ? "bg-green-500 text-white scale-95 ring-2 ring-green-400/50"
+          : "bg-neutral-700 hover:bg-neutral-600 active:bg-neutral-500 active:scale-95 text-neutral-200"
+      }`}
+      title={cmd.description}
+    >
+      {firing ? "✓ " : ""}{cmd.shortLabel}
+    </button>
+  );
+}
 
 export default function ConnectionBar() {
   const status = useSerialStore((s) => s.status);
@@ -54,7 +79,7 @@ export default function ConnectionBar() {
       {isConnected ? (
         <button
           onClick={disconnectSerial}
-          className="text-xs bg-red-600 hover:bg-red-500 text-white px-3 py-1 rounded"
+          className="text-xs bg-red-600 hover:bg-red-500 active:bg-red-700 active:scale-95 text-white px-3 py-1 rounded transition-all duration-100 font-medium"
         >
           Disconnect
         </button>
@@ -62,7 +87,7 @@ export default function ConnectionBar() {
         <button
           onClick={connectSerial}
           disabled={isConnecting}
-          className="text-xs bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded disabled:opacity-50"
+          className="text-xs bg-blue-600 hover:bg-blue-500 active:bg-blue-700 active:scale-95 text-white px-3 py-1 rounded transition-all duration-100 font-medium disabled:opacity-50 disabled:active:scale-100"
         >
           {isConnecting ? "Connecting…" : "Connect"}
         </button>
@@ -73,14 +98,7 @@ export default function ConnectionBar() {
         <div className="flex items-center gap-1 ml-2">
           <span className="text-xs text-neutral-500">CMD:</span>
           {OUTGOING_COMMANDS.map((cmd) => (
-            <button
-              key={cmd.id}
-              onClick={() => sendCommand(cmd.id, cmd.defaultValue)}
-              className="text-xs bg-neutral-700 hover:bg-neutral-600 text-neutral-200 px-2 py-0.5 rounded"
-              title={cmd.description}
-            >
-              {cmd.shortLabel}
-            </button>
+            <CommandButton key={cmd.id} cmd={cmd} />
           ))}
         </div>
       )}
