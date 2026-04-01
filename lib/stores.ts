@@ -1,12 +1,13 @@
 /**
  * Telemetry data store — Zustand stores for serial state,
- * parsed telemetry data, schema configs, and terminal logs.
+ * parsed telemetry data, schema configs, action commands,
+ * computed variables, and terminal logs.
  */
 
 import { create } from "zustand";
 
 // ---------------------------------------------------------------------------
-// Schema Store — defines how to parse each Command ID
+// Shared Types
 // ---------------------------------------------------------------------------
 
 export type FieldType =
@@ -24,18 +25,58 @@ export interface SchemaField {
   type: FieldType;
 }
 
+export interface BitFieldExtraction {
+  sourceField: string;
+  key: string;
+  label: string;
+  bitOffset: number;
+  bitWidth: number;
+}
+
 export interface CommandSchema {
   commandId: number;
   label: string;
   fields: SchemaField[];
+  bitFields?: BitFieldExtraction[];
 }
+
+export interface ActionArgument {
+  name: string;
+  type: FieldType;
+  defaultValue: number;
+}
+
+export interface ActionCommand {
+  commandId: number;
+  label: string;
+  description: string;
+  arguments: ActionArgument[];
+}
+
+export interface ComputedVariableInput {
+  variableKey: string;
+  argName: string;
+}
+
+export interface ComputedVariableConfig {
+  name: string;
+  inputs: ComputedVariableInput[];
+  expression: string;
+}
+
+// ---------------------------------------------------------------------------
+// Schema Store
+// ---------------------------------------------------------------------------
 
 interface SchemaStoreState {
   schemas: CommandSchema[];
   addSchema: (schema: CommandSchema) => void;
   updateSchema: (commandId: number, schema: CommandSchema) => void;
   removeSchema: (commandId: number) => void;
+  setSchemas: (schemas: CommandSchema[]) => void;
   loadFromStorage: () => void;
+  syncToApi: () => Promise<void>;
+  syncFromApi: () => Promise<void>;
 }
 
 const SCHEMA_STORAGE_KEY = "telemetry-schemas";
@@ -43,9 +84,7 @@ const SCHEMA_STORAGE_KEY = "telemetry-schemas";
 function persistSchemas(schemas: CommandSchema[]) {
   try {
     localStorage.setItem(SCHEMA_STORAGE_KEY, JSON.stringify(schemas));
-  } catch {
-    // localStorage unavailable (SSR)
-  }
+  } catch { /* SSR */ }
 }
 
 export const useSchemaStore = create<SchemaStoreState>((set, get) => ({
@@ -58,9 +97,7 @@ export const useSchemaStore = create<SchemaStoreState>((set, get) => ({
     }),
   updateSchema: (commandId, schema) =>
     set((state) => {
-      const next = state.schemas.map((s) =>
-        s.commandId === commandId ? schema : s
-      );
+      const next = state.schemas.map((s) => (s.commandId === commandId ? schema : s));
       persistSchemas(next);
       return { schemas: next };
     }),
@@ -70,22 +107,47 @@ export const useSchemaStore = create<SchemaStoreState>((set, get) => ({
       persistSchemas(next);
       return { schemas: next };
     }),
+  setSchemas: (schemas) => {
+    persistSchemas(schemas);
+    set({ schemas });
+  },
   loadFromStorage: () => {
     try {
       const raw = localStorage.getItem(SCHEMA_STORAGE_KEY);
       if (raw) {
-        const schemas = JSON.parse(raw) as CommandSchema[];
-        set({ schemas });
+        set({ schemas: JSON.parse(raw) as CommandSchema[] });
       } else {
-        // First launch — load defaults from TeensyPilot protocol
         import("./teensy-protocol").then(({ DEFAULT_SCHEMAS }) => {
           set({ schemas: DEFAULT_SCHEMAS });
           persistSchemas(DEFAULT_SCHEMAS);
         });
       }
-    } catch {
-      // ignore parse errors
-    }
+    } catch { /* ignore */ }
+    // Background sync from API
+    get().syncFromApi();
+  },
+  syncToApi: async () => {
+    try {
+      for (const schema of get().schemas) {
+        await fetch("/api/schemas", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(schema),
+        });
+      }
+    } catch { /* API not available */ }
+  },
+  syncFromApi: async () => {
+    try {
+      const res = await fetch("/api/schemas");
+      if (res.ok) {
+        const apiSchemas = (await res.json()) as CommandSchema[];
+        if (apiSchemas.length > 0) {
+          set({ schemas: apiSchemas });
+          persistSchemas(apiSchemas);
+        }
+      }
+    } catch { /* API not available, keep local */ }
   },
 }));
 
@@ -96,28 +158,19 @@ export const useSchemaStore = create<SchemaStoreState>((set, get) => ({
 const MAX_POINTS_PER_VARIABLE = 5000;
 
 export interface TelemetryVariable {
-  /** Timestamps in seconds (performance.now() / 1000). */
   timestamps: Float64Array;
-  /** Values for this variable. */
   values: Float64Array;
-  /** Current write cursor (wraps at MAX_POINTS). */
   cursor: number;
-  /** Total points written (may exceed MAX_POINTS). */
   totalWritten: number;
 }
 
 interface TelemetryDataState {
-  /** Map from "commandId.fieldKey" to time-series data. */
   variables: Map<string, TelemetryVariable>;
-  /** Lightweight counter bumped on each push — used for change detection. */
   dataVersion: number;
-  /** Push a batch of data points, bumping version only once. */
   pushDataBatch: (
     items: { commandId: number; fields: { key: string; value: number }[]; timestamp: number }[]
   ) => void;
-  /** Get ordered arrays [timestamps, values] for a variable key. */
   getSeriesArrays: (variableKey: string) => [number[], number[]] | null;
-  /** Clear all stored data. */
   clearAll: () => void;
 }
 
@@ -159,17 +212,10 @@ export const useTelemetryStore = create<TelemetryDataState>((set, get) => ({
   getSeriesArrays: (variableKey) => {
     const v = get().variables.get(variableKey);
     if (!v) return null;
-
     const count = Math.min(v.totalWritten, MAX_POINTS_PER_VARIABLE);
     const timestamps: number[] = new Array(count);
     const values: number[] = new Array(count);
-
-    // Read in chronological order
-    const startIdx =
-      v.totalWritten <= MAX_POINTS_PER_VARIABLE
-        ? 0
-        : v.cursor;
-
+    const startIdx = v.totalWritten <= MAX_POINTS_PER_VARIABLE ? 0 : v.cursor;
     for (let i = 0; i < count; i++) {
       const idx = (startIdx + i) % MAX_POINTS_PER_VARIABLE;
       timestamps[i] = v.timestamps[idx];
@@ -178,6 +224,151 @@ export const useTelemetryStore = create<TelemetryDataState>((set, get) => ({
     return [timestamps, values];
   },
   clearAll: () => set({ variables: new Map(), dataVersion: 0 }),
+}));
+
+// ---------------------------------------------------------------------------
+// Action Command Store
+// ---------------------------------------------------------------------------
+
+const ACTION_STORAGE_KEY = "telemetry-action-commands";
+
+interface ActionStoreState {
+  commands: ActionCommand[];
+  addCommand: (cmd: ActionCommand) => void;
+  updateCommand: (commandId: number, cmd: ActionCommand) => void;
+  removeCommand: (commandId: number) => void;
+  loadFromStorage: () => void;
+  syncToApi: () => Promise<void>;
+  syncFromApi: () => Promise<void>;
+}
+
+function persistActions(commands: ActionCommand[]) {
+  try {
+    localStorage.setItem(ACTION_STORAGE_KEY, JSON.stringify(commands));
+  } catch { /* SSR */ }
+}
+
+export const useActionStore = create<ActionStoreState>((set, get) => ({
+  commands: [],
+  addCommand: (cmd) =>
+    set((state) => {
+      const next = [...state.commands, cmd];
+      persistActions(next);
+      return { commands: next };
+    }),
+  updateCommand: (commandId, cmd) =>
+    set((state) => {
+      const next = state.commands.map((c) => (c.commandId === commandId ? cmd : c));
+      persistActions(next);
+      return { commands: next };
+    }),
+  removeCommand: (commandId) =>
+    set((state) => {
+      const next = state.commands.filter((c) => c.commandId !== commandId);
+      persistActions(next);
+      return { commands: next };
+    }),
+  loadFromStorage: () => {
+    try {
+      const raw = localStorage.getItem(ACTION_STORAGE_KEY);
+      if (raw) {
+        set({ commands: JSON.parse(raw) as ActionCommand[] });
+      } else {
+        import("./teensy-protocol").then(({ DEFAULT_ACTION_COMMANDS }) => {
+          set({ commands: DEFAULT_ACTION_COMMANDS });
+          persistActions(DEFAULT_ACTION_COMMANDS);
+        });
+      }
+    } catch { /* ignore */ }
+    get().syncFromApi();
+  },
+  syncToApi: async () => {
+    try {
+      for (const cmd of get().commands) {
+        await fetch("/api/action-commands", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(cmd),
+        });
+      }
+    } catch { /* API not available */ }
+  },
+  syncFromApi: async () => {
+    try {
+      const res = await fetch("/api/action-commands");
+      if (res.ok) {
+        const apiCmds = (await res.json()) as ActionCommand[];
+        if (apiCmds.length > 0) {
+          set({ commands: apiCmds });
+          persistActions(apiCmds);
+        }
+      }
+    } catch { /* keep local */ }
+  },
+}));
+
+// ---------------------------------------------------------------------------
+// Computed Variable Store
+// ---------------------------------------------------------------------------
+
+const COMPUTED_STORAGE_KEY = "telemetry-computed-vars";
+
+interface ComputedStoreState {
+  variables: ComputedVariableConfig[];
+  addVariable: (v: ComputedVariableConfig) => void;
+  removeVariable: (name: string) => void;
+  loadFromStorage: () => void;
+  syncFromApi: () => Promise<void>;
+}
+
+function persistComputed(variables: ComputedVariableConfig[]) {
+  try {
+    localStorage.setItem(COMPUTED_STORAGE_KEY, JSON.stringify(variables));
+  } catch { /* SSR */ }
+}
+
+export const useComputedStore = create<ComputedStoreState>((set, get) => ({
+  variables: [],
+  addVariable: (v) =>
+    set((state) => {
+      const next = [...state.variables, v];
+      persistComputed(next);
+      // Also push to API
+      fetch("/api/computed-variables", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(v),
+      }).catch(() => {});
+      return { variables: next };
+    }),
+  removeVariable: (name) =>
+    set((state) => {
+      const next = state.variables.filter((v) => v.name !== name);
+      persistComputed(next);
+      fetch(`/api/computed-variables?name=${encodeURIComponent(name)}`, {
+        method: "DELETE",
+      }).catch(() => {});
+      return { variables: next };
+    }),
+  loadFromStorage: () => {
+    try {
+      const raw = localStorage.getItem(COMPUTED_STORAGE_KEY);
+      if (raw) set({ variables: JSON.parse(raw) as ComputedVariableConfig[] });
+    } catch { /* ignore */ }
+    get().syncFromApi();
+  },
+  syncFromApi: async () => {
+    try {
+      const res = await fetch("/api/computed-variables");
+      if (res.ok) {
+        const apiVars = (await res.json()) as ComputedVariableConfig[];
+        if (apiVars.length > 0) {
+          set({ variables: apiVars });
+          persistComputed(apiVars);
+        }
+      }
+    } catch { /* keep local */ }
+  },
 }));
 
 // ---------------------------------------------------------------------------
@@ -198,9 +389,7 @@ interface SerialStoreState {
   port: SerialPort | null;
   errorMessage: string | null;
   baudRate: number;
-  /** Rolling terminal log. */
   terminalLog: TerminalLogEntry[];
-  /** Packet stats. */
   packetsReceived: number;
   packetsCrcFailed: number;
 
@@ -209,12 +398,11 @@ interface SerialStoreState {
   setError: (message: string | null) => void;
   setBaudRate: (rate: number) => void;
   addTerminalEntry: (entry: TerminalLogEntry) => void;
-  /** Batch-append terminal entries (single state update). */
   addTerminalEntries: (entries: TerminalLogEntry[]) => void;
   incrementPacketsReceived: () => void;
   incrementPacketsCrcFailed: () => void;
-  /** Add a delta to packet counters (single state update). */
   addPacketStats: (received: number, crcFailed: number) => void;
+  clearTerminal: () => void;
   resetStats: () => void;
 }
 
@@ -236,27 +424,25 @@ export const useSerialStore = create<SerialStoreState>((set) => ({
   addTerminalEntry: (entry) =>
     set((state) => {
       const log = [...state.terminalLog, entry];
-      if (log.length > MAX_TERMINAL_ENTRIES) {
-        log.splice(0, log.length - MAX_TERMINAL_ENTRIES);
-      }
+      if (log.length > MAX_TERMINAL_ENTRIES) log.splice(0, log.length - MAX_TERMINAL_ENTRIES);
       return { terminalLog: log };
     }),
   addTerminalEntries: (entries) =>
     set((state) => {
       if (entries.length === 0) return state;
-      const log = state.terminalLog.length + entries.length > MAX_TERMINAL_ENTRIES
-        ? [...state.terminalLog.slice(-(MAX_TERMINAL_ENTRIES - entries.length)), ...entries]
-        : [...state.terminalLog, ...entries];
+      const log =
+        state.terminalLog.length + entries.length > MAX_TERMINAL_ENTRIES
+          ? [...state.terminalLog.slice(-(MAX_TERMINAL_ENTRIES - entries.length)), ...entries]
+          : [...state.terminalLog, ...entries];
       return { terminalLog: log };
     }),
-  incrementPacketsReceived: () =>
-    set((state) => ({ packetsReceived: state.packetsReceived + 1 })),
-  incrementPacketsCrcFailed: () =>
-    set((state) => ({ packetsCrcFailed: state.packetsCrcFailed + 1 })),
+  incrementPacketsReceived: () => set((s) => ({ packetsReceived: s.packetsReceived + 1 })),
+  incrementPacketsCrcFailed: () => set((s) => ({ packetsCrcFailed: s.packetsCrcFailed + 1 })),
   addPacketStats: (received, crcFailed) =>
-    set((state) => ({
-      packetsReceived: state.packetsReceived + received,
-      packetsCrcFailed: state.packetsCrcFailed + crcFailed,
+    set((s) => ({
+      packetsReceived: s.packetsReceived + received,
+      packetsCrcFailed: s.packetsCrcFailed + crcFailed,
     })),
+  clearTerminal: () => set({ terminalLog: [] }),
   resetStats: () => set({ packetsReceived: 0, packetsCrcFailed: 0 }),
 }));

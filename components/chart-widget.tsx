@@ -6,6 +6,8 @@ import { useTelemetryStore } from "@/lib/stores";
 interface ChartWidgetProps {
   variableKeys: string[];
   seriesLabels: string[];
+  resetKey?: number;
+  onLiveStateChange?: (isLive: boolean) => void;
 }
 
 const SERIES_COLORS = [
@@ -27,6 +29,8 @@ function niceStep(range: number, maxTicks: number): number {
 export default function ChartWidget({
   variableKeys,
   seriesLabels,
+  resetKey,
+  onLiveStateChange,
 }: ChartWidgetProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -47,7 +51,18 @@ export default function ChartWidget({
     mouseY: -1,
   });
 
+  const onLiveRef = useRef(onLiveStateChange);
+  onLiveRef.current = onLiveStateChange;
+
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+
+  // Watch resetKey — reset view when parent sends a new key
+  useEffect(() => {
+    if (resetKey === undefined) return;
+    viewRef.current.autoFollow = true;
+    viewRef.current.autoScale = true;
+    viewRef.current.timeWindow = 30;
+  }, [resetKey]);
 
   // ResizeObserver: track container size and resize canvas to fill
   useEffect(() => {
@@ -259,6 +274,7 @@ export default function ChartWidget({
       if (e.button !== 0) return;
       e.stopPropagation(); // prevent grid drag
       view.autoFollow = false;
+      onLiveRef.current?.(false);
       if (view.offsetTime === 0) view.offsetTime = performance.now() / 1000;
 
       const startX = e.clientX;
@@ -286,6 +302,7 @@ export default function ChartWidget({
       view.autoFollow = true;
       view.autoScale = true;
       view.timeWindow = 30;
+      onLiveRef.current?.(true);
     };
 
     canvas.addEventListener("mousemove", onMove);
@@ -305,21 +322,9 @@ export default function ChartWidget({
     };
   }, []);
 
-  const handleReset = useCallback(() => {
-    viewRef.current.autoFollow = true;
-    viewRef.current.autoScale = true;
-  }, []);
-
   return (
-    <div ref={wrapRef} className="h-full w-full overflow-hidden bg-neutral-900 rounded-b-lg border border-neutral-700 border-t-0 relative">
+    <div ref={wrapRef} className="h-full w-full overflow-hidden bg-neutral-900 relative">
       <canvas ref={canvasRef} className="absolute inset-0" />
-      <button
-        onClick={handleReset}
-        className="absolute bottom-2 right-2 z-10 text-[10px] text-blue-400 hover:text-blue-300 active:scale-95 transition-all px-1.5 py-0.5 rounded bg-neutral-800/80 hover:bg-neutral-700/80 border border-neutral-700"
-        title="Reset zoom & re-enable auto-follow (or double-click chart)"
-      >
-        Reset
-      </button>
     </div>
   );
 }

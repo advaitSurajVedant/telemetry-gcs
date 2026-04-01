@@ -1,34 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { useSerialStore } from "@/lib/stores";
-import { connectSerial, disconnectSerial, sendCommand } from "@/lib/serial-manager";
-import { OUTGOING_COMMANDS, type CommandDef } from "@/lib/teensy-protocol";
-
-/** Command button with visual click feedback */
-function CommandButton({ cmd }: { cmd: CommandDef }) {
-  const [firing, setFiring] = useState(false);
-
-  const handleClick = async () => {
-    setFiring(true);
-    await sendCommand(cmd.id, cmd.defaultValue);
-    setTimeout(() => setFiring(false), 300);
-  };
-
-  return (
-    <button
-      onClick={handleClick}
-      className={`text-xs px-2.5 py-1 rounded font-medium transition-all duration-150 ${
-        firing
-          ? "bg-green-500 text-white scale-95 ring-2 ring-green-400/50"
-          : "bg-neutral-700 hover:bg-neutral-600 active:bg-neutral-500 active:scale-95 text-neutral-200"
-      }`}
-      title={cmd.description}
-    >
-      {firing ? "✓ " : ""}{cmd.shortLabel}
-    </button>
-  );
-}
+import { connectSerial, disconnectSerial } from "@/lib/serial-manager";
 
 export default function ConnectionBar() {
   const status = useSerialStore((s) => s.status);
@@ -43,29 +17,27 @@ export default function ConnectionBar() {
 
   const statusColor: Record<string, string> = {
     disconnected: "bg-neutral-500",
-    connecting: "bg-yellow-500",
+    connecting: "bg-yellow-500 animate-pulse",
     connected: "bg-green-500",
     error: "bg-red-500",
   };
 
   return (
-    <div className="flex items-center gap-4 bg-neutral-900 border-b border-neutral-700 px-4 py-2">
+    <div className="flex items-center gap-3 bg-neutral-900/95 border-b border-neutral-800/60 px-4 py-2">
       {/* Status indicator */}
       <div className="flex items-center gap-2">
-        <div
-          className={`w-2.5 h-2.5 rounded-full ${statusColor[status]}`}
-        />
-        <span className="text-sm text-neutral-300 capitalize">{status}</span>
+        <div className={`w-2 h-2 rounded-full ${statusColor[status]}`} />
+        <span className="text-[11px] font-medium text-neutral-400 capitalize">{status}</span>
       </div>
 
       {/* Baud rate */}
-      <div className="flex items-center gap-1">
-        <label className="text-xs text-neutral-500">Baud:</label>
+      <div className="flex items-center gap-1.5">
+        <label className="text-[10px] text-neutral-600">Baud:</label>
         <select
           value={baudRate}
           onChange={(e) => setBaudRate(Number(e.target.value))}
           disabled={isConnected || isConnecting}
-          className="bg-neutral-800 border border-neutral-600 rounded px-2 py-0.5 text-xs text-neutral-200 disabled:opacity-50"
+          className="bg-neutral-800 border border-neutral-700/50 rounded px-2 py-0.5 text-[11px] text-neutral-300 disabled:opacity-40 focus:outline-none focus:border-blue-500/50"
         >
           <option value={9600}>9600</option>
           <option value={115200}>115200</option>
@@ -79,7 +51,7 @@ export default function ConnectionBar() {
       {isConnected ? (
         <button
           onClick={disconnectSerial}
-          className="text-xs bg-red-600 hover:bg-red-500 active:bg-red-700 active:scale-95 text-white px-3 py-1 rounded transition-all duration-100 font-medium"
+          className="text-[11px] bg-red-600/90 hover:bg-red-500 active:bg-red-700 active:scale-95 text-white px-3 py-1 rounded font-medium transition-all"
         >
           Disconnect
         </button>
@@ -87,30 +59,20 @@ export default function ConnectionBar() {
         <button
           onClick={connectSerial}
           disabled={isConnecting}
-          className="text-xs bg-blue-600 hover:bg-blue-500 active:bg-blue-700 active:scale-95 text-white px-3 py-1 rounded transition-all duration-100 font-medium disabled:opacity-50 disabled:active:scale-100"
+          className="text-[11px] bg-blue-600/90 hover:bg-blue-500 active:bg-blue-700 active:scale-95 text-white px-3 py-1 rounded font-medium transition-all disabled:opacity-50"
         >
           {isConnecting ? "Connecting…" : "Connect"}
         </button>
       )}
 
-      {/* Quick commands from protocol definitions */}
-      {isConnected && (
-        <div className="flex items-center gap-1 ml-2">
-          <span className="text-xs text-neutral-500">CMD:</span>
-          {OUTGOING_COMMANDS.map((cmd) => (
-            <CommandButton key={cmd.id} cmd={cmd} />
-          ))}
-        </div>
-      )}
-
       {/* Packet stats */}
-      <div className="ml-auto flex items-center gap-4 text-xs text-neutral-500">
+      <div className="ml-auto flex items-center gap-4 text-[11px] text-neutral-500">
         <span>
-          RX: <span className="text-neutral-300">{packetsReceived}</span>
+          RX: <span className="text-neutral-300 font-medium">{packetsReceived}</span>
         </span>
         <span>
           CRC Fail:{" "}
-          <span className={packetsCrcFailed > 0 ? "text-red-400" : "text-neutral-300"}>
+          <span className={`font-medium ${packetsCrcFailed > 0 ? "text-red-400" : "text-neutral-300"}`}>
             {packetsCrcFailed}
           </span>
         </span>
@@ -118,7 +80,7 @@ export default function ConnectionBar() {
 
       {/* Error message */}
       {errorMessage && (
-        <div className="text-xs text-red-400 truncate max-w-xs">
+        <div className="text-[11px] text-red-400 truncate max-w-xs">
           {errorMessage}
         </div>
       )}

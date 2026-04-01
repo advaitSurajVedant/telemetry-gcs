@@ -97,3 +97,22 @@ export function schemaByteLength(fields: SchemaField[]): number {
   }
   return total;
 }
+
+/** Write a single typed value into a DataView at the given offset (little-endian). */
+export function writeField(
+  view: DataView,
+  offset: number,
+  type: FieldType,
+  value: number
+): void {
+  switch (type) {
+    case "Uint8": view.setUint8(offset, value); break;
+    case "Int8": view.setInt8(offset, value); break;
+    case "Uint16": view.setUint16(offset, value, true); break;
+    case "Int16": view.setInt16(offset, value, true); break;
+    case "Uint32": view.setUint32(offset, value, true); break;
+    case "Int32": view.setInt32(offset, value, true); break;
+    case "Float32": view.setFloat32(offset, value, true); break;
+    case "Float64": view.setFloat64(offset, value, true); break;
+  }
+}

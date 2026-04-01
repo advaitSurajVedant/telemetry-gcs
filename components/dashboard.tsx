@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ResponsiveGridLayout,
   useContainerWidth,
@@ -12,14 +12,24 @@ import "react-resizable/css/styles.css";
 
 import ConnectionBar from "@/components/connection-bar";
 import SchemaManager from "@/components/schema-manager";
+import ActionCommandPanel from "@/components/action-command-panel";
+import ComputedVariablePanel from "@/components/computed-variable-panel";
 import ChartPanel from "@/components/chart-panel";
 import TerminalWidget from "@/components/terminal-widget";
-import { useSchemaStore } from "@/lib/stores";
+import { useSchemaStore, useActionStore, useComputedStore } from "@/lib/stores";
+import { exportTelemetryCSV } from "@/lib/csv-export";
+import SaveDataDialog from "@/components/save-data-dialog";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
 
 interface WidgetConfig {
   id: string;
   type: "chart" | "terminal";
 }
+
+type SidebarTab = "schemas" | "commands" | "functions" | null;
 
 const DEFAULT_WIDGETS: WidgetConfig[] = [
   { id: "chart-1", type: "chart" },
@@ -33,57 +43,32 @@ const DEFAULT_LAYOUTS: Layouts = {
   ],
 };
 
-// Track sizes of each widget for passing to children
-interface WidgetSizes {
-  [id: string]: { width: number; height: number };
-}
-
-const HEADER_HEIGHT = 28;
+// ---------------------------------------------------------------------------
+// Dashboard
+// ---------------------------------------------------------------------------
 
 export default function Dashboard() {
-  const loadFromStorage = useSchemaStore((s) => s.loadFromStorage);
+  const loadSchemas = useSchemaStore((s) => s.loadFromStorage);
+  const loadActions = useActionStore((s) => s.loadFromStorage);
+  const loadComputed = useComputedStore((s) => s.loadFromStorage);
   const { containerRef, width: gridWidth } = useContainerWidth();
   const [widgets, setWidgets] = useState<WidgetConfig[]>(DEFAULT_WIDGETS);
   const [layouts, setLayouts] = useState<Layouts>(DEFAULT_LAYOUTS);
-  const [widgetSizes, setWidgetSizes] = useState<WidgetSizes>({});
-  const [showSchemaPanel, setShowSchemaPanel] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(null);
   const [nextId, setNextId] = useState(2);
   const [configuringWidgets, setConfiguringWidgets] = useState<Set<string>>(new Set());
-  const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
-  const armedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [liveStates, setLiveStates] = useState<Record<string, boolean>>({});
+  const [resetCounters, setResetCounters] = useState<Record<string, number>>({});
 
-  // Auto-disarm delete after 2s
-  useEffect(() => {
-    if (!armedDeleteId) return;
-    armedTimerRef.current = setTimeout(() => setArmedDeleteId(null), 2000);
-    return () => {
-      if (armedTimerRef.current) clearTimeout(armedTimerRef.current);
-    };
-  }, [armedDeleteId]);
+  useEffect(() => { loadSchemas(); loadActions(); loadComputed(); }, [loadSchemas, loadActions, loadComputed]);
 
-  // Load schemas from localStorage on mount
-  useEffect(() => {
-    loadFromStorage();
-  }, [loadFromStorage]);
-
-  // Calculate sizes from layout on change
   const onLayoutChange = useCallback(
-    (currentLayout: Layout[], allLayouts: Layouts) => {
+    (_currentLayout: Layout[], allLayouts: Layouts) => {
       setLayouts(allLayouts);
-
-      const colWidth = gridWidth / 12;
-      const rowHeight = 60;
-
-      const sizes: WidgetSizes = {};
-      for (const item of currentLayout) {
-        sizes[item.i] = {
-          width: Math.round(item.w * colWidth),
-          height: Math.round(item.h * rowHeight),
-        };
-      }
-      setWidgetSizes(sizes);
     },
-    [gridWidth]
+    []
   );
 
   const addChart = () => {
@@ -92,10 +77,7 @@ export default function Dashboard() {
     setWidgets((prev) => [...prev, { id, type: "chart" }]);
     setLayouts((prev) => ({
       ...prev,
-      lg: [
-        ...(prev.lg || []),
-        { i: id, x: 0, y: Infinity, w: 6, h: 6, minW: 3, minH: 3 },
-      ],
+      lg: [...(prev.lg || []), { i: id, x: 0, y: Infinity, w: 6, h: 6, minW: 3, minH: 3 }],
     }));
   };
 
@@ -105,10 +87,7 @@ export default function Dashboard() {
     setWidgets((prev) => [...prev, { id, type: "terminal" }]);
     setLayouts((prev) => ({
       ...prev,
-      lg: [
-        ...(prev.lg || []),
-        { i: id, x: 0, y: Infinity, w: 4, h: 6, minW: 3, minH: 3 },
-      ],
+      lg: [...(prev.lg || []), { i: id, x: 0, y: Infinity, w: 4, h: 6, minW: 3, minH: 3 }],
     }));
   };
 
@@ -123,22 +102,21 @@ export default function Dashboard() {
     });
   };
 
-  const handleDeleteClick = (id: string) => {
-    if (armedDeleteId === id) {
-      removeWidget(id);
-      setArmedDeleteId(null);
-    } else {
-      setArmedDeleteId(id);
-    }
-  };
-
   const toggleConfig = (id: string) => {
     setConfiguringWidgets((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
+  };
+
+  const toggleSidebar = (tab: SidebarTab) => {
+    setSidebarTab((prev) => (prev === tab ? null : tab));
+  };
+
+  const handleGoLive = (widgetId: string) => {
+    setResetCounters((prev) => ({ ...prev, [widgetId]: (prev[widgetId] || 0) + 1 }));
+    setLiveStates((prev) => ({ ...prev, [widgetId]: true }));
   };
 
   return (
@@ -146,47 +124,54 @@ export default function Dashboard() {
       <ConnectionBar />
 
       {/* Toolbar */}
-      <div className="flex items-center gap-2 px-4 py-2 bg-neutral-900/50 border-b border-neutral-800">
-        <span className="text-xs text-neutral-500 font-semibold uppercase tracking-wider">
-          Widgets:
-        </span>
-        <button
-          onClick={addChart}
-          className="text-xs bg-neutral-700 hover:bg-neutral-600 active:bg-neutral-500 active:scale-95 text-neutral-200 px-2.5 py-1 rounded font-medium transition-all duration-100"
-        >
-          + Chart
-        </button>
-        <button
-          onClick={addTerminal}
-          className="text-xs bg-neutral-700 hover:bg-neutral-600 active:bg-neutral-500 active:scale-95 text-neutral-200 px-2.5 py-1 rounded font-medium transition-all duration-100"
-        >
-          + Terminal
-        </button>
-        <div className="ml-auto">
-          <button
-            onClick={() => setShowSchemaPanel(!showSchemaPanel)}
-            className={`text-xs px-3 py-1 rounded font-medium transition-all duration-100 active:scale-95 ${
-              showSchemaPanel
-                ? "bg-blue-600 text-white hover:bg-blue-500 active:bg-blue-700"
-                : "bg-neutral-700 text-neutral-200 hover:bg-neutral-600 active:bg-neutral-500"
-            }`}
-          >
-            {showSchemaPanel ? "Hide Schemas" : "Schemas"}
-          </button>
+      <div className="flex items-center gap-1.5 px-3 py-1.5 bg-neutral-900/80 border-b border-neutral-800/60">
+        {/* Widget add buttons */}
+        <div className="flex items-center gap-1.5 mr-3">
+          <ToolbarBtn onClick={addChart}>+ Chart</ToolbarBtn>
+          <ToolbarBtn onClick={addTerminal}>+ Terminal</ToolbarBtn>
         </div>
+
+        <div className="w-px h-5 bg-neutral-700/40" />
+
+        {/* Sidebar tab toggles */}
+        <div className="flex items-center gap-1 mx-2">
+          <ToolbarToggle active={sidebarTab === "schemas"} onClick={() => toggleSidebar("schemas")}>
+            Schemas
+          </ToolbarToggle>
+          <ToolbarToggle active={sidebarTab === "commands"} onClick={() => toggleSidebar("commands")}>
+            Commands
+          </ToolbarToggle>
+          <ToolbarToggle active={sidebarTab === "functions"} onClick={() => toggleSidebar("functions")}>
+            Functions
+          </ToolbarToggle>
+        </div>
+
+        <div className="w-px h-5 bg-neutral-700/40" />
+
+        {/* Export & Save */}
+        <ToolbarBtn onClick={exportTelemetryCSV} title="Export all telemetry data to CSV">
+          Export CSV
+        </ToolbarBtn>
+        <ToolbarBtn onClick={() => setShowSaveDialog(true)} title="Save telemetry session to database">
+          Save Data
+        </ToolbarBtn>
       </div>
 
       {/* Main area */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Schema sidebar */}
-        {showSchemaPanel && (
-          <div className="w-80 shrink-0 bg-neutral-900 border-r border-neutral-700 p-4 overflow-y-auto">
-            <SchemaManager />
+        {/* Sidebar */}
+        {sidebarTab && (
+          <div className="w-80 shrink-0 bg-neutral-900/95 border-r border-neutral-800/60 overflow-y-auto">
+            <div className="p-4">
+              {sidebarTab === "schemas" && <SchemaManager />}
+              {sidebarTab === "commands" && <ActionCommandPanel />}
+              {sidebarTab === "functions" && <ComputedVariablePanel />}
+            </div>
           </div>
         )}
 
         {/* Grid area */}
-        <div ref={containerRef} className="flex-1 overflow-auto p-2">
+        <div ref={containerRef} className="flex-1 overflow-auto p-3">
           <ResponsiveGridLayout
             className="layout"
             width={gridWidth}
@@ -199,48 +184,96 @@ export default function Dashboard() {
             compactType="vertical"
           >
             {widgets.map((widget) => {
-              const isArmed = armedDeleteId === widget.id;
+              const isChart = widget.type === "chart";
+              const isLive = liveStates[widget.id] !== false;
+
               return (
-                <div key={widget.id} className="flex flex-col h-full">
-                  {/* Unified header: drag-handle + close + title + config */}
-                  <div className="drag-handle flex items-center h-7 px-1 bg-neutral-800 border-b border-neutral-700 rounded-t-lg cursor-move select-none shrink-0 gap-1">
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleDeleteClick(widget.id); }}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      className={`flex items-center justify-center rounded text-[10px] font-medium transition-all duration-150 active:scale-90 ${
-                        isArmed
-                          ? "bg-red-600 text-white px-1.5 py-0.5 border border-red-500"
-                          : "w-5 h-5 bg-neutral-700 hover:bg-red-600 text-neutral-400 hover:text-white border border-neutral-600 hover:border-red-500"
-                      }`}
-                      title={isArmed ? "Click again to confirm" : "Remove widget"}
-                    >
-                      {isArmed ? "Delete?" : "✕"}
-                    </button>
-                    <span className="flex-1 text-[10px] text-neutral-500 truncate px-1">
-                      ⠿ {widget.type === "chart" ? "Chart" : "Terminal"}
+                <div key={widget.id} className="widget-card relative flex flex-col h-full rounded-lg border border-neutral-700/50 bg-neutral-900 shadow-lg shadow-black/20 overflow-hidden">
+                  {/* --- Header --- */}
+                  <div className="drag-handle flex items-center h-9 px-3 bg-neutral-800/90 cursor-move select-none shrink-0 gap-2 border-b border-neutral-700/40">
+                    {/* Drag icon + label */}
+                    <span className="text-neutral-600 text-xs select-none">⠿</span>
+                    <span className="text-[11px] font-medium text-neutral-400 truncate flex-1">
+                      {isChart ? "Chart" : "Terminal"}
                     </span>
-                    {widget.type === "chart" && (
+
+                    {/* Chart: Go Live button */}
+                    {isChart && !isLive && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); handleGoLive(widget.id); }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="text-[10px] font-medium px-2 py-0.5 rounded bg-blue-600/80 hover:bg-blue-500 text-white transition-all duration-150 active:scale-95"
+                      >
+                        ▶ Follow
+                      </button>
+                    )}
+
+                    {/* Chart: Config toggle */}
+                    {isChart && (
                       <button
                         onClick={(e) => { e.stopPropagation(); toggleConfig(widget.id); }}
                         onMouseDown={(e) => e.stopPropagation()}
-                        className={`text-[10px] px-1.5 py-0.5 rounded font-medium transition-all duration-100 active:scale-95 ${
+                        className={`text-[11px] w-7 h-7 flex items-center justify-center rounded transition-all active:scale-90 ${
                           configuringWidgets.has(widget.id)
-                            ? "bg-blue-600 text-white border border-blue-500"
-                            : "bg-neutral-700 text-neutral-400 hover:text-neutral-200 border border-neutral-600 hover:bg-neutral-600"
+                            ? "bg-blue-600 text-white"
+                            : "text-neutral-500 hover:text-neutral-200 hover:bg-neutral-700/60"
                         }`}
                         title="Configure variables"
                       >
                         ⚙
                       </button>
                     )}
+
+                    {/* Delete */}
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setPendingDeleteId(widget.id); }}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className="w-7 h-7 flex items-center justify-center rounded text-[10px] font-medium transition-all duration-150 active:scale-90 text-neutral-500 hover:text-red-400 hover:bg-neutral-700/60"
+                      title="Remove widget"
+                    >
+                      ✕
+                    </button>
                   </div>
-                  {/* Widget content */}
+
+                  {/* --- Delete confirmation popup --- */}
+                  {pendingDeleteId === widget.id && (
+                    <div
+                      className="absolute inset-0 z-20 bg-black/60 flex items-center justify-center rounded-lg"
+                      onClick={(e) => { e.stopPropagation(); setPendingDeleteId(null); }}
+                      onMouseDown={(e) => e.stopPropagation()}
+                    >
+                      <div
+                        className="bg-neutral-800 border border-neutral-600 rounded-lg p-4 shadow-xl space-y-3 text-center"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <p className="text-sm text-neutral-200">Remove this widget?</p>
+                        <div className="flex gap-2 justify-center">
+                          <button
+                            onClick={() => setPendingDeleteId(null)}
+                            className="text-xs text-neutral-400 hover:text-neutral-200 px-3 py-1.5 rounded border border-neutral-600 transition-all duration-150 active:scale-95"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={() => { removeWidget(widget.id); setPendingDeleteId(null); }}
+                            className="text-xs bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded transition-all duration-150 active:scale-95"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* --- Content --- */}
                   <div className="flex-1 min-h-0">
-                    {widget.type === "chart" ? (
+                    {isChart ? (
                       <ChartPanel
                         panelId={widget.id}
                         isConfiguring={configuringWidgets.has(widget.id)}
                         onToggleConfig={() => toggleConfig(widget.id)}
+                        resetKey={resetCounters[widget.id] || 0}
+                        onLiveStateChange={(live) => setLiveStates((prev) => ({ ...prev, [widget.id]: live }))}
                       />
                     ) : (
                       <TerminalWidget />
@@ -252,6 +285,40 @@ export default function Dashboard() {
           </ResponsiveGridLayout>
         </div>
       </div>
+
+      {/* Save Data Dialog */}
+      {showSaveDialog && <SaveDataDialog onClose={() => setShowSaveDialog(false)} />}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Toolbar button components
+// ---------------------------------------------------------------------------
+
+function ToolbarBtn({ onClick, children, title }: { onClick: () => void; children: React.ReactNode; title?: string }) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className="text-[11px] font-medium bg-neutral-800 hover:bg-neutral-700 active:bg-neutral-600 text-neutral-300 px-2.5 py-1 rounded border border-neutral-700/50 transition-all active:scale-95"
+    >
+      {children}
+    </button>
+  );
+}
+
+function ToolbarToggle({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`text-[11px] font-medium px-2.5 py-1 rounded border transition-all active:scale-95 ${
+        active
+          ? "bg-blue-600/90 text-white border-blue-500/50"
+          : "bg-neutral-800 text-neutral-400 hover:text-neutral-200 border-neutral-700/50 hover:bg-neutral-700"
+      }`}
+    >
+      {children}
+    </button>
   );
 }

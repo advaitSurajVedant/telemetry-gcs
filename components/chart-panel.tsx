@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { useSchemaStore } from "@/lib/stores";
+import { useSchemaStore, useComputedStore } from "@/lib/stores";
 import { Protocol } from "@/lib/teensy-protocol";
 import ChartWidget from "./chart-widget";
 
@@ -9,6 +9,8 @@ interface ChartPanelProps {
   panelId: string;
   isConfiguring: boolean;
   onToggleConfig: () => void;
+  resetKey?: number;
+  onLiveStateChange?: (isLive: boolean) => void;
 }
 
 /** Derived fields grouped by their parent command. */
@@ -17,9 +19,6 @@ const DERIVED_BY_COMMAND: Record<number, { key: string; label: string }[]> = {
     { key: "roll", label: "roll (derived)" },
     { key: "pitch", label: "pitch (derived)" },
     { key: "yaw", label: "yaw (derived)" },
-    { key: "status_accel", label: "status_accel (derived)" },
-    { key: "status_gyro", label: "status_gyro (derived)" },
-    { key: "status_mag", label: "status_mag (derived)" },
   ],
 };
 
@@ -29,8 +28,9 @@ interface VariableGroup {
   variables: { key: string; fieldName: string }[];
 }
 
-export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: ChartPanelProps) {
+export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, resetKey, onLiveStateChange }: ChartPanelProps) {
   const schemas = useSchemaStore((s) => s.schemas);
+  const computedVars = useComputedStore((s) => s.variables);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [openGroups, setOpenGroups] = useState<Set<number>>(new Set());
 
@@ -40,6 +40,12 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: C
       key: `${schema.commandId}.${f.key}`,
       fieldName: f.key,
     }));
+    // Append bitfield extractions
+    if (schema.bitFields) {
+      for (const bf of schema.bitFields) {
+        vars.push({ key: `${schema.commandId}.${bf.key}`, fieldName: `${bf.label} (bit)` });
+      }
+    }
     // Append derived fields for this command
     const derived = DERIVED_BY_COMMAND[schema.commandId];
     if (derived) {
@@ -49,6 +55,18 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: C
     }
     return { commandId: schema.commandId, label: schema.label, variables: vars };
   });
+
+  // Add computed variables as their own group (commandId=0)
+  if (computedVars.length > 0) {
+    groups.push({
+      commandId: 0,
+      label: "Computed Variables",
+      variables: computedVars.map((cv) => ({
+        key: `0.${cv.name}`,
+        fieldName: cv.name,
+      })),
+    });
+  }
 
   const toggleGroup = (commandId: number) => {
     setOpenGroups((prev) => {
@@ -85,7 +103,7 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: C
 
   if (isConfiguring) {
     return (
-      <div className="h-full w-full bg-neutral-900 rounded-lg border border-neutral-700 p-3 flex flex-col overflow-hidden">
+      <div className="h-full w-full bg-neutral-900 p-3 flex flex-col overflow-hidden">
         <div className="flex items-center justify-between mb-3">
           <span className="text-sm font-semibold text-neutral-200">
             Select Variables
@@ -94,7 +112,7 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: C
             {selectedKeys.length > 0 && (
               <button
                 onClick={() => setSelectedKeys([])}
-                className="text-[10px] text-neutral-500 hover:text-neutral-300 transition-colors"
+                className="text-[10px] text-neutral-500 hover:text-neutral-300 transition-all duration-150 active:scale-95"
               >
                 Clear All
               </button>
@@ -124,7 +142,7 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: C
                 {/* Group header / dropdown toggle */}
                 <button
                   onClick={() => toggleGroup(group.commandId)}
-                  className="w-full flex items-center justify-between px-3 py-2 bg-neutral-800/50 hover:bg-neutral-800 transition-colors text-left"
+                  className="w-full flex items-center justify-between px-3 py-2 bg-neutral-800/50 hover:bg-neutral-800 transition-all duration-150 active:scale-[0.99] text-left"
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] text-neutral-600 transition-transform" style={{ transform: isOpen ? "rotate(90deg)" : "rotate(0deg)" }}>
@@ -191,12 +209,14 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: C
         <ChartWidget
           variableKeys={selectedKeys}
           seriesLabels={seriesLabels}
+          resetKey={resetKey}
+          onLiveStateChange={onLiveStateChange}
         />
       ) : (
-        <div className="h-full w-full bg-neutral-900 rounded-lg border border-neutral-700 flex items-center justify-center">
+        <div className="h-full w-full bg-neutral-900 flex items-center justify-center">
           <button
             onClick={onToggleConfig}
-            className="text-sm text-neutral-500 hover:text-neutral-300 transition-colors"
+            className="text-sm text-neutral-500 hover:text-neutral-300 transition-all duration-150 active:scale-95"
           >
             Click ⚙ to select variables…
           </button>

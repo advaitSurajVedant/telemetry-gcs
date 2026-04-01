@@ -5,6 +5,7 @@ import { useSerialStore, type TerminalLogEntry } from "@/lib/stores";
 
 export default function TerminalWidget() {
   const terminalLog = useSerialStore((s) => s.terminalLog);
+  const clearTerminal = useSerialStore((s) => s.clearTerminal);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -19,12 +20,21 @@ export default function TerminalWidget() {
   }, []);
 
   return (
-    <div className="h-full w-full flex flex-col bg-neutral-900 rounded-b-lg border border-neutral-700 border-t-0 overflow-hidden">
+    <div className="h-full w-full flex flex-col bg-neutral-900 overflow-hidden">
+      {/* Clear button bar */}
+      <div className="flex items-center justify-end px-2 py-1 border-b border-neutral-800/40 shrink-0">
+        <button
+          onClick={clearTerminal}
+          className="text-[10px] text-neutral-500 hover:text-neutral-300 transition-colors"
+        >
+          Clear
+        </button>
+      </div>
       <div
         ref={scrollRef}
         onMouseDown={stopDragPropagation}
         onPointerDown={stopDragPropagation}
-        className="flex-1 overflow-y-auto p-2 font-mono text-xs leading-5 space-y-0.5 select-text cursor-text"
+        className="flex-1 overflow-y-auto p-2 font-mono text-[11px] leading-5 space-y-0.5 select-text cursor-text"
       >
         {terminalLog.length === 0 && (
           <div className="text-neutral-600 italic select-none">No data yet…</div>

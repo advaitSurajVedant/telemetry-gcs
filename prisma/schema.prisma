@@ -8,20 +8,44 @@ datasource db {
   provider = "sqlite"
 }
 
-// Stores your dynamic UI configurations (e.g., 0x01 = Roll, Pitch, Yaw)
-model PayloadConfig {
-  id          Int      @id @default(autoincrement())
-  commandByte Int      @unique
-  name        String   // e.g., "Attitude" or "BMS Status"
-  structure   String   // Stored as JSON string: [{"key":"roll", "type":"Float32"}, ...]
-  createdAt   DateTime @default(now())
+// Command schemas — shared across all users
+model CommandSchema {
+  id        String   @id @default(cuid())
+  commandId Int      @unique
+  label     String
+  fields    Json     // SchemaField[]
+  bitFields Json?    // BitFieldExtraction[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-// Stores the actual incoming data
-model TelemetryLog {
-  id          Int      @id @default(autoincrement())
-  timestamp   DateTime @default(now())
-  commandByte Int
-  payloadData String   // Stored as JSON string: {"roll": 12.5, "pitch": -3.2}
-  isSaved     Boolean  @default(true) // Flag if you only want to save specific variables
+// Action commands — send to Teensy with typed arguments
+model ActionCommand {
+  id          String   @id @default(cuid())
+  commandId   Int      @unique
+  label       String
+  description String   @default("")
+  arguments   Json     // ActionArgument[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Computed variables — user-defined JS functions
+model ComputedVariable {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  inputs     Json     // {variableKey, argName}[]
+  expression String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// Saved telemetry sessions — snapshot of recorded data
+model TelemetrySession {
+  id          String   @id @default(cuid())
+  name        String
+  description String   @default("")
+  schemas     Json     // CommandSchema[] — which schemas were selected
+  data        Json     // Record<variableKey, {timestamps: number[], values: number[]}>
+  savedAt     DateTime @default(now())
 }

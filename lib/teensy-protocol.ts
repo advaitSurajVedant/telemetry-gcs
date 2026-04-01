@@ -5,7 +5,7 @@
  * These are loaded into the schema store when localStorage is empty.
  */
 
-import type { CommandSchema } from "./stores";
+import type { CommandSchema, ActionCommand } from "./stores";
 
 /**
  * Protocol constants — mirrors Python Protocol class.
@@ -50,6 +50,11 @@ const imuSchema: CommandSchema = {
     { key: "mag_y", type: "Float32" },
     { key: "mag_z", type: "Float32" },
   ],
+  bitFields: [
+    { sourceField: "status", key: "status_accel", label: "Accel Status", bitOffset: 0, bitWidth: 2 },
+    { sourceField: "status", key: "status_gyro", label: "Gyro Status", bitOffset: 2, bitWidth: 2 },
+    { sourceField: "status", key: "status_mag", label: "Mag Status", bitOffset: 4, bitWidth: 2 },
+  ],
 };
 
 /**
@@ -76,36 +81,26 @@ const ackSchema: CommandSchema = {
 export const DEFAULT_SCHEMAS: CommandSchema[] = [imuSchema, ackSchema];
 
 /**
- * Outgoing command definitions for UI buttons.
+ * Default action commands for the TeensyPilot protocol.
+ * These are the outgoing commands with typed arguments.
  */
-export interface CommandDef {
-  id: number;
-  label: string;
-  shortLabel: string;
-  defaultValue: number;
-  description: string;
-}
-
-export const OUTGOING_COMMANDS: CommandDef[] = [
+export const DEFAULT_ACTION_COMMANDS: ActionCommand[] = [
   {
-    id: Protocol.CMD_ROT_VEC,
+    commandId: Protocol.CMD_ROT_VEC,
     label: "Rotation Vector Mode",
-    shortLabel: "RotVec",
-    defaultValue: 0,
     description: "Switch Teensy to rotation vector output mode",
+    arguments: [{ name: "mode", type: "Uint8", defaultValue: 0 }],
   },
   {
-    id: Protocol.CMD_MAG_CAL,
+    commandId: Protocol.CMD_MAG_CAL,
     label: "Magnetometer Calibration",
-    shortLabel: "MagCal",
-    defaultValue: 0,
     description: "Trigger magnetometer calibration routine",
+    arguments: [{ name: "action", type: "Uint8", defaultValue: 0 }],
   },
   {
-    id: Protocol.CMD_TARE,
+    commandId: Protocol.CMD_TARE,
     label: "Tare Yaw",
-    shortLabel: "Tare",
-    defaultValue: 0,
     description: "Zero the yaw reference angle",
+    arguments: [{ name: "value", type: "Uint8", defaultValue: 0 }],
   },
 ];

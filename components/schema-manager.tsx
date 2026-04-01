@@ -6,6 +6,7 @@ import {
   type CommandSchema,
   type FieldType,
   type SchemaField,
+  type BitFieldExtraction,
 } from "@/lib/stores";
 import { FIELD_TYPE_SIZE } from "@/lib/schema-parser";
 
@@ -20,11 +21,40 @@ const FIELD_TYPES: FieldType[] = [
   "Float64",
 ];
 
+/** Extended type list including bit-width unsigned int types */
+const EXTENDED_FIELD_TYPES = [
+  ...FIELD_TYPES,
+  "Uint1" as const,
+  "Uint2" as const,
+  "Uint4" as const,
+];
+
+type ExtendedFieldType = FieldType | "Uint1" | "Uint2" | "Uint4";
+
+const BIT_WIDTH_MAP: Record<string, number> = {
+  Uint1: 1,
+  Uint2: 2,
+  Uint4: 4,
+};
+
 export default function SchemaManager() {
   const schemas = useSchemaStore((s) => s.schemas);
   const addSchema = useSchemaStore((s) => s.addSchema);
   const removeSchema = useSchemaStore((s) => s.removeSchema);
+  const syncToApi = useSchemaStore((s) => s.syncToApi);
+  const syncFromApi = useSchemaStore((s) => s.syncFromApi);
   const [isAdding, setIsAdding] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  const handleSync = async (direction: "push" | "pull") => {
+    setSyncing(true);
+    try {
+      if (direction === "push") await syncToApi();
+      else await syncFromApi();
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -34,9 +64,27 @@ export default function SchemaManager() {
         </h3>
         <button
           onClick={() => setIsAdding(true)}
-          className="text-xs bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded"
+          className="text-[11px] bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1 rounded font-medium transition-all duration-150 active:scale-95"
         >
-          + Add Schema
+          + Add
+        </button>
+      </div>
+
+      {/* Sync buttons */}
+      <div className="flex gap-1.5">
+        <button
+          onClick={() => handleSync("push")}
+          disabled={syncing}
+          className="flex-1 text-[10px] bg-neutral-800 hover:bg-neutral-700 active:bg-neutral-600 text-neutral-400 px-2 py-1 rounded border border-neutral-700/50 transition-all duration-150 active:scale-95 disabled:opacity-40"
+        >
+          {syncing ? "…" : "Push to DB"}
+        </button>
+        <button
+          onClick={() => handleSync("pull")}
+          disabled={syncing}
+          className="flex-1 text-[10px] bg-neutral-800 hover:bg-neutral-700 active:bg-neutral-600 text-neutral-400 px-2 py-1 rounded border border-neutral-700/50 transition-all duration-150 active:scale-95 disabled:opacity-40"
+        >
+          {syncing ? "…" : "Pull from DB"}
         </button>
       </div>
 
@@ -80,19 +128,19 @@ function SchemaCard({
   );
 
   return (
-    <div className="bg-neutral-800 border border-neutral-700 rounded-lg p-3">
+    <div className="bg-neutral-800/80 border border-neutral-700/50 rounded-lg p-3">
       <div className="flex items-center justify-between mb-2">
         <div>
           <span className="text-sm font-bold text-neutral-100">
             {schema.label}
           </span>
-          <span className="ml-2 text-xs text-neutral-500">
-            ID: 0x{schema.commandId.toString(16).padStart(2, "0")} · {totalBytes} bytes
+          <span className="ml-2 text-[10px] text-neutral-500">
+            ID: 0x{schema.commandId.toString(16).padStart(2, "0")} · {totalBytes}B
           </span>
         </div>
         <button
           onClick={onRemove}
-          className="text-xs text-red-400 hover:text-red-300"
+          className="text-[10px] text-red-400 hover:text-red-300 transition-all duration-150 active:scale-95"
         >
           Remove
         </button>
@@ -101,12 +149,24 @@ function SchemaCard({
         {schema.fields.map((field, i) => (
           <span
             key={i}
-            className="text-xs bg-neutral-700 text-neutral-300 px-2 py-0.5 rounded"
+            className="text-[10px] bg-neutral-700/60 text-neutral-300 px-1.5 py-0.5 rounded"
           >
             {field.key}: {field.type}
           </span>
         ))}
       </div>
+      {schema.bitFields && schema.bitFields.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {schema.bitFields.map((bf, i) => (
+            <span
+              key={i}
+              className="text-[10px] bg-purple-900/40 text-purple-300 px-1.5 py-0.5 rounded"
+            >
+              {bf.label} [{bf.bitOffset}:{bf.bitWidth}b]
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -120,7 +180,7 @@ function SchemaEditor({
 }) {
   const [commandId, setCommandId] = useState("1");
   const [label, setLabel] = useState("");
-  const [fields, setFields] = useState<SchemaField[]>([
+  const [fields, setFields] = useState<{ key: string; type: ExtendedFieldType }[]>([
     { key: "", type: "Float32" },
   ]);
 
@@ -138,7 +198,7 @@ function SchemaEditor({
     setFields(next);
   };
 
-  const updateFieldType = (idx: number, type: FieldType) => {
+  const updateFieldType = (idx: number, type: ExtendedFieldType) => {
     const next = [...fields];
     next[idx] = { ...next[idx], type };
     setFields(next);
@@ -150,10 +210,46 @@ function SchemaEditor({
     if (!label.trim()) return;
     if (fields.some((f) => !f.key.trim())) return;
 
+    // Separate regular fields from bit-width fields
+    const regularFields: SchemaField[] = [];
+    const bitFields: BitFieldExtraction[] = [];
+    let currentBitOffset = 0;
+    // Track which source field each bit-width field will extract from
+    // Bit-width types are packed into Uint8 fields
+    let packSourceKey = "";
+    let packBitOffset = 0;
+
+    for (const f of fields) {
+      const bitWidth = BIT_WIDTH_MAP[f.type];
+      if (bitWidth) {
+        // This is a bit-width type — auto-generate a source Uint8 field if needed
+        if (!packSourceKey || packBitOffset + bitWidth > 8) {
+          // Start a new pack byte
+          packSourceKey = `_pack${regularFields.length}`;
+          packBitOffset = 0;
+          regularFields.push({ key: packSourceKey, type: "Uint8" });
+        }
+        bitFields.push({
+          sourceField: packSourceKey,
+          key: f.key.trim(),
+          label: f.key.trim(),
+          bitOffset: packBitOffset,
+          bitWidth,
+        });
+        packBitOffset += bitWidth;
+      } else {
+        // Regular field — reset bit packing
+        packSourceKey = "";
+        packBitOffset = 0;
+        regularFields.push({ key: f.key.trim(), type: f.type as FieldType });
+      }
+    }
+
     onSave({
       commandId: id,
       label: label.trim(),
-      fields: fields.map((f) => ({ key: f.key.trim(), type: f.type })),
+      fields: regularFields,
+      bitFields: bitFields.length > 0 ? bitFields : undefined,
     });
   };
 
@@ -187,41 +283,51 @@ function SchemaEditor({
 
       <div>
         <label className="text-xs text-neutral-400 block mb-1">Fields</label>
-        <div className="space-y-1">
+        <div className="space-y-2">
           {fields.map((field, i) => (
-            <div key={i} className="flex gap-2 items-center">
-              <input
-                type="text"
-                value={field.key}
-                onChange={(e) => updateFieldKey(i, e.target.value)}
-                placeholder="Field name"
-                className="flex-1 bg-neutral-900 border border-neutral-600 rounded px-2 py-1 text-sm text-neutral-100"
-              />
+            <div key={i} className="bg-neutral-900/50 border border-neutral-700/50 rounded p-2 space-y-1.5">
+              <div className="flex gap-2 items-center">
+                <input
+                  type="text"
+                  value={field.key}
+                  onChange={(e) => updateFieldKey(i, e.target.value)}
+                  placeholder="Field name"
+                  className="flex-1 min-w-0 bg-neutral-900 border border-neutral-600 rounded px-2 py-1 text-xs text-neutral-100 focus:border-blue-500 focus:outline-none"
+                />
+                <button
+                  onClick={() => removeField(i)}
+                  className="text-red-400 hover:text-red-300 text-sm px-1 transition-all duration-150 active:scale-90"
+                >
+                  ×
+                </button>
+              </div>
               <select
                 value={field.type}
-                onChange={(e) =>
-                  updateFieldType(i, e.target.value as FieldType)
-                }
-                className="bg-neutral-900 border border-neutral-600 rounded px-2 py-1 text-sm text-neutral-100"
+                onChange={(e) => updateFieldType(i, e.target.value as ExtendedFieldType)}
+                className="w-full bg-neutral-900 border border-neutral-600 rounded px-2 py-1 text-xs text-neutral-100"
               >
-                {FIELD_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
+                <optgroup label="Standard Types">
+                  {FIELD_TYPES.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Bit-Width Unsigned">
+                  <option value="Uint1">Uint1 (1-bit, 0–1)</option>
+                  <option value="Uint2">Uint2 (2-bit, 0–3)</option>
+                  <option value="Uint4">Uint4 (4-bit, 0–15)</option>
+                </optgroup>
               </select>
-              <button
-                onClick={() => removeField(i)}
-                className="text-red-400 hover:text-red-300 text-sm px-1"
-              >
-                ×
-              </button>
+              {BIT_WIDTH_MAP[field.type] && (
+                <p className="text-[10px] text-purple-400">
+                  {field.type}: {BIT_WIDTH_MAP[field.type]}-bit unsigned (0–{(1 << BIT_WIDTH_MAP[field.type]) - 1}). Auto-packed into Uint8 source bytes.
+                </p>
+              )}
             </div>
           ))}
         </div>
         <button
           onClick={addField}
-          className="mt-1 text-xs text-blue-400 hover:text-blue-300"
+          className="mt-1 text-[10px] text-blue-400 hover:text-blue-300 transition-all duration-150 active:scale-95"
         >
           + Add Field
         </button>
@@ -230,13 +336,13 @@ function SchemaEditor({
       <div className="flex gap-2 justify-end">
         <button
           onClick={onCancel}
-          className="text-xs text-neutral-400 hover:text-neutral-200 px-3 py-1"
+          className="text-xs text-neutral-400 hover:text-neutral-200 px-3 py-1 transition-all duration-150 active:scale-95"
         >
           Cancel
         </button>
         <button
           onClick={handleSave}
-          className="text-xs bg-green-600 hover:bg-green-500 text-white px-3 py-1 rounded"
+          className="text-xs bg-green-600 hover:bg-green-500 text-white px-3 py-1 rounded transition-all duration-150 active:scale-95"
         >
           Save Schema
         </button>
