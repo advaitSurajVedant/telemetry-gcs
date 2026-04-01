@@ -109,12 +109,10 @@ export default function Dashboard() {
     if (mode === "session") fetchSessions();
   }, [mode, fetchSessions]);
 
-  // Close schemas/commands sidebar tabs when switching to session mode
+  // Close sidebar when switching modes
   useEffect(() => {
-    if (mode === "session" && (sidebarTab === "schemas" || sidebarTab === "commands")) {
-      setSidebarTab(null);
-    }
-  }, [mode, sidebarTab]);
+    setSidebarTab(null);
+  }, [mode]);
 
   const onLayoutChange = useCallback(
     (_currentLayout: Layout[], allLayouts: Layouts) => {
