@@ -239,8 +239,6 @@ export default function Dashboard() {
                     {widget.type === "chart" ? (
                       <ChartPanel
                         panelId={widget.id}
-                        width={widgetSizes[widget.id]?.width ?? 400}
-                        height={(widgetSizes[widget.id]?.height ?? 300) - HEADER_HEIGHT}
                         isConfiguring={configuringWidgets.has(widget.id)}
                         onToggleConfig={() => toggleConfig(widget.id)}
                       />

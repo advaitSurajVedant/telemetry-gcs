@@ -34,6 +34,54 @@ function bytesToHex(bytes: Uint8Array): string {
 let readLoopAbortController: AbortController | null = null;
 let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
+// ---------------------------------------------------------------------------
+// Pending buffers — accumulate data here, flush to stores on a timer
+// ---------------------------------------------------------------------------
+let pendingTerminalEntries: import("./stores").TerminalLogEntry[] = [];
+let pendingTelemetryPushes: { commandId: number; fields: { key: string; value: number }[]; timestamp: number }[] = [];
+let pendingPacketsReceived = 0;
+let pendingPacketsCrcFailed = 0;
+let flushTimer: ReturnType<typeof setInterval> | null = null;
+
+function startFlushLoop(): void {
+  if (flushTimer) return;
+  flushTimer = setInterval(flushPendingData, 100); // 10 updates/sec max
+}
+
+function stopFlushLoop(): void {
+  if (flushTimer) {
+    clearInterval(flushTimer);
+    flushTimer = null;
+  }
+  // Final flush
+  flushPendingData();
+}
+
+function flushPendingData(): void {
+  // Flush terminal entries
+  if (pendingTerminalEntries.length > 0) {
+    const entries = pendingTerminalEntries;
+    pendingTerminalEntries = [];
+    useSerialStore.getState().addTerminalEntries(entries);
+  }
+
+  // Flush packet stats (single set() call)
+  if (pendingPacketsReceived > 0 || pendingPacketsCrcFailed > 0) {
+    const rx = pendingPacketsReceived;
+    const crc = pendingPacketsCrcFailed;
+    pendingPacketsReceived = 0;
+    pendingPacketsCrcFailed = 0;
+    useSerialStore.getState().addPacketStats(rx, crc);
+  }
+
+  // Flush telemetry data (single set() call)
+  if (pendingTelemetryPushes.length > 0) {
+    const items = pendingTelemetryPushes;
+    pendingTelemetryPushes = [];
+    useTelemetryStore.getState().pushDataBatch(items);
+  }
+}
+
 /**
  * Request a serial port from the user and open it.
  */
@@ -61,6 +109,7 @@ export async function connectSerial(): Promise<void> {
       decoded: `Connected at ${store.baudRate} baud`,
     });
 
+    startFlushLoop();
     startReadLoop(port);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
@@ -78,6 +127,9 @@ export async function disconnectSerial(): Promise<void> {
   // Signal the read loop to stop
   readLoopAbortController?.abort();
   readLoopAbortController = null;
+
+  // Stop the flush loop and flush remaining data
+  stopFlushLoop();
 
   // Release the reader lock
   if (activeReader) {
@@ -210,17 +262,17 @@ function drainFrames(ringBuffer: RingBuffer): void {
 
 /**
  * Process a single COBS-encoded frame.
+ * Writes to pending buffers — NOT directly to Zustand stores.
  */
 function processFrame(encodedFrame: Uint8Array): void {
-  const serialStore = useSerialStore.getState();
-  serialStore.incrementPacketsReceived();
+  pendingPacketsReceived++;
 
   const rawHex = bytesToHex(encodedFrame);
 
   // COBS decode
   const decoded = cobsDecode(encodedFrame);
   if (!decoded || decoded.length < 2) {
-    serialStore.addTerminalEntry({
+    pendingTerminalEntries.push({
       timestamp: performance.now(),
       direction: "error",
       rawHex,
@@ -231,8 +283,8 @@ function processFrame(encodedFrame: Uint8Array): void {
 
   // CRC verify
   if (!verifyCrc8(decoded)) {
-    serialStore.incrementPacketsCrcFailed();
-    serialStore.addTerminalEntry({
+    pendingPacketsCrcFailed++;
+    pendingTerminalEntries.push({
       timestamp: performance.now(),
       direction: "error",
       rawHex,
@@ -247,13 +299,12 @@ function processFrame(encodedFrame: Uint8Array): void {
   const decodedHex = bytesToHex(decoded);
 
   // Terminal log
-  const entry: TerminalLogEntry = {
+  pendingTerminalEntries.push({
     timestamp: performance.now(),
     direction: "rx",
     rawHex,
     decoded: decodedHex,
-  };
-  serialStore.addTerminalEntry(entry);
+  });
 
   // Look up schema for this command ID
   const schemaStore = useSchemaStore.getState();
@@ -263,10 +314,10 @@ function processFrame(encodedFrame: Uint8Array): void {
   const parsedFields = parsePayload(payloadBody, schema.fields);
   if (!parsedFields) return; // Payload too short for schema
 
-  // Push into telemetry store
-  const telemetryStore = useTelemetryStore.getState();
   const timestamp = performance.now() / 1000;
-  telemetryStore.pushDataPoint(commandId, parsedFields, timestamp);
+
+  // Collect all fields (including derived) into one batch item
+  const allFields = [...parsedFields];
 
   // --- Derived data for MSG_IMU ---
   if (commandId === Protocol.MSG_IMU) {
@@ -278,21 +329,23 @@ function processFrame(encodedFrame: Uint8Array): void {
 
     if (qw !== undefined && qx !== undefined && qy !== undefined && qz !== undefined) {
       const { roll, pitch, yaw } = quaternionToEuler(qw, qx, qy, qz);
-      telemetryStore.pushDataPoint(commandId, [
+      allFields.push(
         { key: "roll", value: roll },
         { key: "pitch", value: pitch },
         { key: "yaw", value: yaw },
-      ], timestamp);
+      );
     }
 
     // Decode status byte into individual sensor health values (0-3 accuracy)
     const statusByte = fieldMap.get("status");
     if (statusByte !== undefined) {
-      telemetryStore.pushDataPoint(commandId, [
+      allFields.push(
         { key: "status_accel", value: statusByte & 0x03 },
         { key: "status_gyro", value: (statusByte >> 2) & 0x03 },
         { key: "status_mag", value: (statusByte >> 4) & 0x03 },
-      ], timestamp);
+      );
     }
   }
+
+  pendingTelemetryPushes.push({ commandId, fields: allFields, timestamp });
 }

@@ -29,7 +29,7 @@ export default function TerminalWidget() {
         {terminalLog.length === 0 && (
           <div className="text-neutral-600 italic select-none">No data yet…</div>
         )}
-        {terminalLog.map((entry, i) => (
+        {terminalLog.slice(-200).map((entry, i) => (
           <TerminalLine key={i} entry={entry} />
         ))}
       </div>

@@ -109,11 +109,11 @@ export interface TelemetryVariable {
 interface TelemetryDataState {
   /** Map from "commandId.fieldKey" to time-series data. */
   variables: Map<string, TelemetryVariable>;
-  /** Push a parsed data point for every field in a command. */
-  pushDataPoint: (
-    commandId: number,
-    fields: { key: string; value: number }[],
-    timestamp: number
+  /** Lightweight counter bumped on each push — used for change detection. */
+  dataVersion: number;
+  /** Push a batch of data points, bumping version only once. */
+  pushDataBatch: (
+    items: { commandId: number; fields: { key: string; value: number }[]; timestamp: number }[]
   ) => void;
   /** Get ordered arrays [timestamps, values] for a variable key. */
   getSeriesArrays: (variableKey: string) => [number[], number[]] | null;
@@ -140,19 +140,21 @@ function ensureVariable(
 
 export const useTelemetryStore = create<TelemetryDataState>((set, get) => ({
   variables: new Map(),
-  pushDataPoint: (commandId, fields, timestamp) => {
+  dataVersion: 0,
+  pushDataBatch: (items) => {
     const { variables } = get();
-    for (const field of fields) {
-      const variableKey = `${commandId}.${field.key}`;
-      const v = ensureVariable(variables, variableKey);
-      const idx = v.cursor % MAX_POINTS_PER_VARIABLE;
-      v.timestamps[idx] = timestamp;
-      v.values[idx] = field.value;
-      v.cursor = (v.cursor + 1) % MAX_POINTS_PER_VARIABLE;
-      v.totalWritten++;
+    for (const item of items) {
+      for (const field of item.fields) {
+        const variableKey = `${item.commandId}.${field.key}`;
+        const v = ensureVariable(variables, variableKey);
+        const idx = v.cursor % MAX_POINTS_PER_VARIABLE;
+        v.timestamps[idx] = item.timestamp;
+        v.values[idx] = field.value;
+        v.cursor = (v.cursor + 1) % MAX_POINTS_PER_VARIABLE;
+        v.totalWritten++;
+      }
     }
-    // Trigger a shallow update so subscribers re-render
-    set({ variables: new Map(variables) });
+    set({ dataVersion: get().dataVersion + 1 });
   },
   getSeriesArrays: (variableKey) => {
     const v = get().variables.get(variableKey);
@@ -175,7 +177,7 @@ export const useTelemetryStore = create<TelemetryDataState>((set, get) => ({
     }
     return [timestamps, values];
   },
-  clearAll: () => set({ variables: new Map() }),
+  clearAll: () => set({ variables: new Map(), dataVersion: 0 }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -207,8 +209,12 @@ interface SerialStoreState {
   setError: (message: string | null) => void;
   setBaudRate: (rate: number) => void;
   addTerminalEntry: (entry: TerminalLogEntry) => void;
+  /** Batch-append terminal entries (single state update). */
+  addTerminalEntries: (entries: TerminalLogEntry[]) => void;
   incrementPacketsReceived: () => void;
   incrementPacketsCrcFailed: () => void;
+  /** Add a delta to packet counters (single state update). */
+  addPacketStats: (received: number, crcFailed: number) => void;
   resetStats: () => void;
 }
 
@@ -235,9 +241,22 @@ export const useSerialStore = create<SerialStoreState>((set) => ({
       }
       return { terminalLog: log };
     }),
+  addTerminalEntries: (entries) =>
+    set((state) => {
+      if (entries.length === 0) return state;
+      const log = state.terminalLog.length + entries.length > MAX_TERMINAL_ENTRIES
+        ? [...state.terminalLog.slice(-(MAX_TERMINAL_ENTRIES - entries.length)), ...entries]
+        : [...state.terminalLog, ...entries];
+      return { terminalLog: log };
+    }),
   incrementPacketsReceived: () =>
     set((state) => ({ packetsReceived: state.packetsReceived + 1 })),
   incrementPacketsCrcFailed: () =>
     set((state) => ({ packetsCrcFailed: state.packetsCrcFailed + 1 })),
+  addPacketStats: (received, crcFailed) =>
+    set((state) => ({
+      packetsReceived: state.packetsReceived + received,
+      packetsCrcFailed: state.packetsCrcFailed + crcFailed,
+    })),
   resetStats: () => set({ packetsReceived: 0, packetsCrcFailed: 0 }),
 }));

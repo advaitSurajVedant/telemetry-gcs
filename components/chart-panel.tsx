@@ -6,8 +6,6 @@ import { Protocol } from "@/lib/teensy-protocol";
 import ChartWidget from "./chart-widget";
 
 interface ChartPanelProps {
-  width: number;
-  height: number;
   panelId: string;
   isConfiguring: boolean;
   onToggleConfig: () => void;
@@ -31,7 +29,7 @@ interface VariableGroup {
   variables: { key: string; fieldName: string }[];
 }
 
-export default function ChartPanel({ width, height, panelId, isConfiguring, onToggleConfig }: ChartPanelProps) {
+export default function ChartPanel({ panelId, isConfiguring, onToggleConfig }: ChartPanelProps) {
   const schemas = useSchemaStore((s) => s.schemas);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [openGroups, setOpenGroups] = useState<Set<number>>(new Set());
@@ -193,8 +191,6 @@ export default function ChartPanel({ width, height, panelId, isConfiguring, onTo
         <ChartWidget
           variableKeys={selectedKeys}
           seriesLabels={seriesLabels}
-          width={width}
-          height={height}
         />
       ) : (
         <div className="h-full w-full bg-neutral-900 rounded-lg border border-neutral-700 flex items-center justify-center">
