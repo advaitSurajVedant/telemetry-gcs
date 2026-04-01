@@ -318,6 +318,7 @@ interface ComputedStoreState {
   addVariable: (v: ComputedVariableConfig) => void;
   removeVariable: (name: string) => void;
   loadFromStorage: () => void;
+  syncToApi: () => Promise<void>;
   syncFromApi: () => Promise<void>;
 }
 
@@ -356,6 +357,17 @@ export const useComputedStore = create<ComputedStoreState>((set, get) => ({
       if (raw) set({ variables: JSON.parse(raw) as ComputedVariableConfig[] });
     } catch { /* ignore */ }
     get().syncFromApi();
+  },
+  syncToApi: async () => {
+    try {
+      for (const v of get().variables) {
+        await fetch("/api/computed-variables", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(v),
+        });
+      }
+    } catch { /* API not available */ }
   },
   syncFromApi: async () => {
     try {
@@ -445,4 +457,87 @@ export const useSerialStore = create<SerialStoreState>((set) => ({
     })),
   clearTerminal: () => set({ terminalLog: [] }),
   resetStats: () => set({ packetsReceived: 0, packetsCrcFailed: 0 }),
+}));
+
+// ---------------------------------------------------------------------------
+// Session Data Store — for viewing saved telemetry sessions
+// ---------------------------------------------------------------------------
+
+export type AppMode = "live" | "session";
+
+export interface SessionSummary {
+  id: string;
+  name: string;
+  description: string;
+  savedAt: string;
+}
+
+export interface SessionData {
+  id: string;
+  name: string;
+  description: string;
+  schemas: CommandSchema[];
+  data: Record<string, { timestamps: number[]; values: number[] }>;
+  savedAt: string;
+}
+
+interface SessionStoreState {
+  mode: AppMode;
+  sessions: SessionSummary[];
+  /** Cache of fully-loaded sessions keyed by id */
+  loadedSessions: Record<string, SessionData>;
+  /** Set of session ids currently being fetched */
+  loadingIds: Set<string>;
+  setMode: (mode: AppMode) => void;
+  fetchSessions: () => Promise<void>;
+  loadSession: (id: string) => Promise<void>;
+  getSession: (id: string) => SessionData | undefined;
+  getSessionSeries: (sessionId: string, variableKey: string) => [number[], number[]] | null;
+}
+
+export const useSessionStore = create<SessionStoreState>((set, get) => ({
+  mode: "live",
+  sessions: [],
+  loadedSessions: {},
+  loadingIds: new Set(),
+  setMode: (mode) => set({ mode }),
+  fetchSessions: async () => {
+    try {
+      const res = await fetch("/api/telemetry-sessions");
+      if (res.ok) {
+        set({ sessions: await res.json() });
+      }
+    } catch { /* ignore */ }
+  },
+  loadSession: async (id) => {
+    // Already loaded or loading
+    if (get().loadedSessions[id] || get().loadingIds.has(id)) return;
+    set({ loadingIds: new Set([...get().loadingIds, id]) });
+    try {
+      const res = await fetch(`/api/telemetry-sessions?id=${encodeURIComponent(id)}`);
+      if (res.ok) {
+        const session = await res.json();
+        const next = { ...get().loadedSessions, [id]: session };
+        const ids = new Set(get().loadingIds);
+        ids.delete(id);
+        set({ loadedSessions: next, loadingIds: ids });
+      } else {
+        const ids = new Set(get().loadingIds);
+        ids.delete(id);
+        set({ loadingIds: ids });
+      }
+    } catch {
+      const ids = new Set(get().loadingIds);
+      ids.delete(id);
+      set({ loadingIds: ids });
+    }
+  },
+  getSession: (id) => get().loadedSessions[id],
+  getSessionSeries: (sessionId, variableKey) => {
+    const session = get().loadedSessions[sessionId];
+    if (!session) return null;
+    const entry = session.data[variableKey];
+    if (!entry || entry.timestamps.length === 0) return null;
+    return [entry.timestamps, entry.values];
+  },
 }));

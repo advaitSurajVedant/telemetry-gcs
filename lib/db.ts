@@ -4,7 +4,8 @@ import path from "path";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient | undefined };
 
-const dbPath = path.join(process.cwd(), "prisma", "dev.db");
+// Must match DATABASE_URL in .env — "file:./dev.db" resolves from project root
+const dbPath = path.join(process.cwd(), "dev.db");
 const adapter = new PrismaBetterSqlite3({ url: dbPath });
 
 export const prisma = globalForPrisma.prisma ?? new PrismaClient({ adapter });

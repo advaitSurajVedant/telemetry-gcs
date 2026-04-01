@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { useSchemaStore, useComputedStore } from "@/lib/stores";
+import { useSchemaStore, useComputedStore, useSessionStore, type AppMode } from "@/lib/stores";
 import { Protocol } from "@/lib/teensy-protocol";
 import ChartWidget from "./chart-widget";
 
@@ -11,6 +11,12 @@ interface ChartPanelProps {
   onToggleConfig: () => void;
   resetKey?: number;
   onLiveStateChange?: (isLive: boolean) => void;
+  mode?: AppMode;
+  /** Session mode: which session this chart is bound to */
+  sessionId?: string;
+  /** Controlled selected variable keys (lifted to parent for persistence) */
+  selectedKeys: string[];
+  onSelectedKeysChange: (keys: string[]) => void;
 }
 
 /** Derived fields grouped by their parent command. */
@@ -28,14 +34,21 @@ interface VariableGroup {
   variables: { key: string; fieldName: string }[];
 }
 
-export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, resetKey, onLiveStateChange }: ChartPanelProps) {
+export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, resetKey, onLiveStateChange, mode = "live", sessionId, selectedKeys, onSelectedKeysChange }: ChartPanelProps) {
   const schemas = useSchemaStore((s) => s.schemas);
   const computedVars = useComputedStore((s) => s.variables);
-  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const boundSession = useSessionStore((s) => sessionId ? s.loadedSessions[sessionId] : undefined);
+  const getSessionSeries = useSessionStore((s) => s.getSessionSeries);
+  const setSelectedKeys = onSelectedKeysChange;
   const [openGroups, setOpenGroups] = useState<Set<number>>(new Set());
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // In session mode, build groups from the bound session's schemas
+  const sessionSchemas = boundSession?.schemas ?? [];
+  const effectiveSchemas = mode === "session" ? sessionSchemas : schemas;
 
   // Build groups organized by command
-  const groups: VariableGroup[] = schemas.map((schema) => {
+  const groups: VariableGroup[] = effectiveSchemas.map((schema) => {
     const vars: { key: string; fieldName: string }[] = schema.fields.map((f) => ({
       key: `${schema.commandId}.${f.key}`,
       fieldName: f.key,
@@ -78,8 +91,8 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, res
   };
 
   const toggleKey = (key: string) => {
-    setSelectedKeys((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    setSelectedKeys(
+      selectedKeys.includes(key) ? selectedKeys.filter((k) => k !== key) : [...selectedKeys, key]
     );
   };
 
@@ -87,9 +100,9 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, res
     const allKeys = group.variables.map((v) => v.key);
     const allSelected = allKeys.every((k) => selectedKeys.includes(k));
     if (allSelected) {
-      setSelectedKeys((prev) => prev.filter((k) => !allKeys.includes(k)));
+      setSelectedKeys(selectedKeys.filter((k) => !allKeys.includes(k)));
     } else {
-      setSelectedKeys((prev) => [...new Set([...prev, ...allKeys])]);
+      setSelectedKeys([...new Set([...selectedKeys, ...allKeys])]);
     }
   };
 
@@ -102,9 +115,25 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, res
   });
 
   if (isConfiguring) {
+    // Filter groups/variables by search query
+    const q = searchQuery.toLowerCase();
+    const filteredGroups = q
+      ? groups
+          .map((g) => ({
+            ...g,
+            variables: g.variables.filter(
+              (v) =>
+                v.fieldName.toLowerCase().includes(q) ||
+                v.key.toLowerCase().includes(q) ||
+                g.label.toLowerCase().includes(q)
+            ),
+          }))
+          .filter((g) => g.variables.length > 0)
+      : groups;
+
     return (
       <div className="h-full w-full bg-neutral-900 p-3 flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-2">
           <span className="text-sm font-semibold text-neutral-200">
             Select Variables
           </span>
@@ -126,14 +155,33 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, res
           </div>
         </div>
 
+        {/* Search */}
+        <div className="relative mb-2">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search variables…"
+            className="w-full bg-neutral-800 border border-neutral-700 rounded-lg px-3 py-1.5 text-xs text-neutral-200 placeholder:text-neutral-600 focus:border-blue-500 focus:outline-none transition-colors"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-300 text-xs"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+
         <div className="flex-1 overflow-y-auto space-y-1">
-          {groups.length === 0 && (
+          {filteredGroups.length === 0 && (
             <p className="text-xs text-neutral-500 italic">
-              No schemas defined. Add a schema first.
+              {q ? "No matching variables." : "No schemas defined. Add a schema first."}
             </p>
           )}
-          {groups.map((group) => {
-            const isOpen = openGroups.has(group.commandId);
+          {filteredGroups.map((group) => {
+            const isOpen = q ? true : openGroups.has(group.commandId);
             const selectedCount = group.variables.filter((v) => selectedKeys.includes(v.key)).length;
             const allSelected = selectedCount === group.variables.length && selectedCount > 0;
 
@@ -203,6 +251,11 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, res
     );
   }
 
+  // Curry getSessionSeries so ChartWidget receives (key) => [ts[], vals[]] | null
+  const sessionSeriesFn = sessionId
+    ? (key: string) => getSessionSeries(sessionId, key)
+    : undefined;
+
   return (
     <div className="h-full w-full">
       {selectedKeys.length > 0 ? (
@@ -211,7 +264,14 @@ export default function ChartPanel({ panelId, isConfiguring, onToggleConfig, res
           seriesLabels={seriesLabels}
           resetKey={resetKey}
           onLiveStateChange={onLiveStateChange}
+          getSeriesArraysFn={mode === "session" ? sessionSeriesFn : undefined}
         />
+      ) : mode === "session" && !sessionId ? (
+        <div className="h-full w-full bg-neutral-900 flex items-center justify-center">
+          <span className="text-sm text-neutral-500">
+            Select a session from the dropdown above…
+          </span>
+        </div>
       ) : (
         <div className="h-full w-full bg-neutral-900 flex items-center justify-center">
           <button

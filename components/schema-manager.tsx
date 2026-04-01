@@ -45,14 +45,20 @@ export default function SchemaManager() {
   const syncFromApi = useSchemaStore((s) => s.syncFromApi);
   const [isAdding, setIsAdding] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
   const handleSync = async (direction: "push" | "pull") => {
     setSyncing(true);
+    setSyncMsg(null);
     try {
       if (direction === "push") await syncToApi();
       else await syncFromApi();
+      setSyncMsg({ text: direction === "push" ? "Schemas pushed to DB" : "Schemas pulled from DB", ok: true });
+    } catch {
+      setSyncMsg({ text: `Failed to ${direction} schemas`, ok: false });
     } finally {
       setSyncing(false);
+      setTimeout(() => setSyncMsg(null), 3000);
     }
   };
 
@@ -87,6 +93,12 @@ export default function SchemaManager() {
           {syncing ? "…" : "Pull from DB"}
         </button>
       </div>
+
+      {syncMsg && (
+        <p className={`text-[10px] font-medium px-2 py-1 rounded ${syncMsg.ok ? "bg-green-900/40 text-green-400" : "bg-red-900/40 text-red-400"}`}>
+          {syncMsg.ok ? "✓" : "✕"} {syncMsg.text}
+        </p>
+      )}
 
       {schemas.length === 0 && !isAdding && (
         <p className="text-xs text-neutral-500 italic">
@@ -146,6 +158,9 @@ function SchemaCard({
         </button>
       </div>
       <div className="flex flex-wrap gap-1">
+        {schema.fields.length === 0 && (
+          <span className="text-[10px] text-neutral-500 italic">No payload</span>
+        )}
         {schema.fields.map((field, i) => (
           <span
             key={i}
@@ -180,9 +195,7 @@ function SchemaEditor({
 }) {
   const [commandId, setCommandId] = useState("1");
   const [label, setLabel] = useState("");
-  const [fields, setFields] = useState<{ key: string; type: ExtendedFieldType }[]>([
-    { key: "", type: "Float32" },
-  ]);
+  const [fields, setFields] = useState<{ key: string; type: ExtendedFieldType }[]>([]);
 
   const addField = () => {
     setFields([...fields, { key: "", type: "Float32" }]);
@@ -208,7 +221,7 @@ function SchemaEditor({
     const id = parseInt(commandId, 10);
     if (isNaN(id) || id < 0 || id > 255) return;
     if (!label.trim()) return;
-    if (fields.some((f) => !f.key.trim())) return;
+    if (fields.length > 0 && fields.some((f) => !f.key.trim())) return;
 
     // Separate regular fields from bit-width fields
     const regularFields: SchemaField[] = [];
@@ -284,6 +297,9 @@ function SchemaEditor({
       <div>
         <label className="text-xs text-neutral-400 block mb-1">Fields</label>
         <div className="space-y-2">
+          {fields.length === 0 && (
+            <p className="text-[10px] text-neutral-500 italic">No fields — command will be sent with ID only.</p>
+          )}
           {fields.map((field, i) => (
             <div key={i} className="bg-neutral-900/50 border border-neutral-700/50 rounded p-2 space-y-1.5">
               <div className="flex gap-2 items-center">

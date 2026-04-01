@@ -17,14 +17,20 @@ export default function ActionCommandPanel() {
   const syncFromApi = useActionStore((s) => s.syncFromApi);
   const [isAdding, setIsAdding] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
   const handleSync = async (direction: "push" | "pull") => {
     setSyncing(true);
+    setSyncMsg(null);
     try {
       if (direction === "push") await syncToApi();
       else await syncFromApi();
+      setSyncMsg({ text: direction === "push" ? "Commands pushed to DB" : "Commands pulled from DB", ok: true });
+    } catch {
+      setSyncMsg({ text: `Failed to ${direction} commands`, ok: false });
     } finally {
       setSyncing(false);
+      setTimeout(() => setSyncMsg(null), 3000);
     }
   };
 
@@ -57,6 +63,12 @@ export default function ActionCommandPanel() {
           {syncing ? "…" : "Pull from DB"}
         </button>
       </div>
+
+      {syncMsg && (
+        <p className={`text-[10px] font-medium px-2 py-1 rounded ${syncMsg.ok ? "bg-green-900/40 text-green-400" : "bg-red-900/40 text-red-400"}`}>
+          {syncMsg.ok ? "✓" : "✕"} {syncMsg.text}
+        </p>
+      )}
 
       <p className="text-[11px] text-neutral-500">
         Define commands to send to the Teensy with typed arguments. Everyone on

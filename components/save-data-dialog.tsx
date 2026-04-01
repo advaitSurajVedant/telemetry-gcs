@@ -19,6 +19,7 @@ export default function SaveDataDialog({ onClose }: SaveDataDialogProps) {
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
 
   const toggleSchema = (commandId: number) => {
     setSelectedSchemaIds((prev) => {
@@ -99,7 +100,8 @@ export default function SaveDataDialog({ onClose }: SaveDataDialogProps) {
         throw new Error(err.error || "Failed to save");
       }
 
-      onClose();
+      setSaved(true);
+      setTimeout(() => onClose(), 1500);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save session");
     } finally {
@@ -221,14 +223,16 @@ export default function SaveDataDialog({ onClose }: SaveDataDialogProps) {
           </button>
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || saved}
             className={`text-xs font-medium px-4 py-2 rounded-lg transition-all duration-150 active:scale-95 ${
-              saving
-                ? "bg-blue-700 text-blue-300 cursor-wait"
-                : "bg-blue-600 hover:bg-blue-500 text-white"
+              saved
+                ? "bg-green-600 text-white"
+                : saving
+                  ? "bg-blue-700 text-blue-300 cursor-wait"
+                  : "bg-blue-600 hover:bg-blue-500 text-white"
             }`}
           >
-            {saving ? "Saving..." : "Save Session"}
+            {saved ? "✓ Saved!" : saving ? "Saving..." : "Save Session"}
           </button>
         </div>
       </div>

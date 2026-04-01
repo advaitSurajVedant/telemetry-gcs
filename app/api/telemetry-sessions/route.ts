@@ -1,8 +1,23 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get("id");
+
+    if (id) {
+      // Return full session data for a specific session
+      const session = await prisma.telemetrySession.findUnique({
+        where: { id },
+      });
+      if (!session) {
+        return NextResponse.json({ error: "Session not found" }, { status: 404 });
+      }
+      return NextResponse.json(session);
+    }
+
+    // Return list of sessions (summary only)
     const sessions = await prisma.telemetrySession.findMany({
       orderBy: { savedAt: "desc" },
       select: { id: true, name: true, description: true, savedAt: true },

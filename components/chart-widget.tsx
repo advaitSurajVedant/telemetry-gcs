@@ -8,6 +8,8 @@ interface ChartWidgetProps {
   seriesLabels: string[];
   resetKey?: number;
   onLiveStateChange?: (isLive: boolean) => void;
+  /** Optional custom data source — defaults to live telemetry store */
+  getSeriesArraysFn?: (key: string) => [number[], number[]] | null;
 }
 
 const SERIES_COLORS = [
@@ -31,6 +33,7 @@ export default function ChartWidget({
   seriesLabels,
   resetKey,
   onLiveStateChange,
+  getSeriesArraysFn,
 }: ChartWidgetProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -38,6 +41,8 @@ export default function ChartWidget({
   keysRef.current = variableKeys;
   const labelsRef = useRef(seriesLabels);
   labelsRef.current = seriesLabels;
+  const getSeriesFnRef = useRef(getSeriesArraysFn);
+  getSeriesFnRef.current = getSeriesArraysFn;
   const sizeRef = useRef({ w: 300, h: 150 });
 
   const viewRef = useRef({
@@ -100,7 +105,7 @@ export default function ChartWidget({
       const labels = labelsRef.current;
       const view = viewRef.current;
       const { w: cw, h: ch } = sizeRef.current;
-      const { getSeriesArrays } = useTelemetryStore.getState();
+      const getSeriesArrays = getSeriesFnRef.current ?? useTelemetryStore.getState().getSeriesArrays;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, cw, ch);

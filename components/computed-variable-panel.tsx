@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useRef, useEffect } from "react";
 import {
   useComputedStore,
   useSchemaStore,
@@ -12,7 +12,26 @@ export default function ComputedVariablePanel() {
   const variables = useComputedStore((s) => s.variables);
   const addVariable = useComputedStore((s) => s.addVariable);
   const removeVariable = useComputedStore((s) => s.removeVariable);
+  const syncToApi = useComputedStore((s) => s.syncToApi);
+  const syncFromApi = useComputedStore((s) => s.syncFromApi);
   const [isAdding, setIsAdding] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const handleSync = async (direction: "push" | "pull") => {
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      if (direction === "push") await syncToApi();
+      else await syncFromApi();
+      setSyncMsg({ text: direction === "push" ? "Functions pushed to DB" : "Functions pulled from DB", ok: true });
+    } catch {
+      setSyncMsg({ text: `Failed to ${direction} functions`, ok: false });
+    } finally {
+      setSyncing(false);
+      setTimeout(() => setSyncMsg(null), 3000);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -25,6 +44,30 @@ export default function ComputedVariablePanel() {
           + Add Function
         </button>
       </div>
+
+      {/* Sync buttons */}
+      <div className="flex gap-1.5">
+        <button
+          onClick={() => handleSync("push")}
+          disabled={syncing}
+          className="flex-1 text-[10px] bg-neutral-800 hover:bg-neutral-700 active:bg-neutral-600 text-neutral-400 px-2 py-1 rounded border border-neutral-700/50 transition-all duration-150 active:scale-95 disabled:opacity-40"
+        >
+          {syncing ? "…" : "Push to DB"}
+        </button>
+        <button
+          onClick={() => handleSync("pull")}
+          disabled={syncing}
+          className="flex-1 text-[10px] bg-neutral-800 hover:bg-neutral-700 active:bg-neutral-600 text-neutral-400 px-2 py-1 rounded border border-neutral-700/50 transition-all duration-150 active:scale-95 disabled:opacity-40"
+        >
+          {syncing ? "…" : "Pull from DB"}
+        </button>
+      </div>
+
+      {syncMsg && (
+        <p className={`text-[10px] font-medium px-2 py-1 rounded ${syncMsg.ok ? "bg-green-900/40 text-green-400" : "bg-red-900/40 text-red-400"}`}>
+          {syncMsg.ok ? "✓" : "✕"} {syncMsg.text}
+        </p>
+      )}
 
       <p className="text-[11px] text-neutral-500">
         Define custom JavaScript functions that compute new values from incoming
@@ -217,20 +260,15 @@ function ComputedVariableEditor({
         <div className="space-y-2">
           {inputs.map((inp, i) => (
             <div key={i} className="bg-neutral-900/50 border border-neutral-700/50 rounded p-2 space-y-1.5">
-              <select
+              <SearchableVariableSelect
                 value={inp.variableKey}
-                onChange={(e) => {
+                options={availableKeys}
+                onChange={(val) => {
                   const next = [...inputs];
-                  next[i] = { ...next[i], variableKey: e.target.value };
+                  next[i] = { ...next[i], variableKey: val };
                   setInputs(next);
                 }}
-                className="w-full bg-neutral-900 border border-neutral-700 rounded px-2 py-1 text-xs text-neutral-200"
-              >
-                <option value="">Select variable...</option>
-                {availableKeys.map((k) => (
-                  <option key={k.key} value={k.key}>{k.label}</option>
-                ))}
-              </select>
+              />
               <div className="flex items-center gap-1.5">
                 <span className="text-neutral-600 text-xs">→</span>
                 <input
@@ -284,6 +322,78 @@ function ComputedVariableEditor({
           Save
         </button>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Searchable variable select (combobox)
+// ---------------------------------------------------------------------------
+
+function SearchableVariableSelect({
+  value,
+  options,
+  onChange,
+}: {
+  value: string;
+  options: { key: string; label: string }[];
+  onChange: (key: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  const filtered = query
+    ? options.filter(
+        (o) =>
+          o.label.toLowerCase().includes(query.toLowerCase()) ||
+          o.key.toLowerCase().includes(query.toLowerCase())
+      )
+    : options;
+
+  const selectedLabel = options.find((o) => o.key === value)?.label ?? "";
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <input
+        type="text"
+        value={open ? query : selectedLabel}
+        placeholder="Search variables…"
+        onFocus={() => { setOpen(true); setQuery(""); }}
+        onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+        className="w-full bg-neutral-900 border border-neutral-700 rounded px-2 py-1 text-xs text-neutral-200 focus:border-blue-500 focus:outline-none"
+      />
+      {open && (
+        <div className="absolute z-30 left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-neutral-800 border border-neutral-700 rounded shadow-xl">
+          {filtered.length === 0 && (
+            <div className="px-2 py-1.5 text-[10px] text-neutral-500 italic">No matches</div>
+          )}
+          {filtered.map((o) => (
+            <button
+              key={o.key}
+              onClick={() => { onChange(o.key); setOpen(false); setQuery(""); }}
+              className={`w-full text-left px-2 py-1.5 text-xs hover:bg-neutral-700 transition-colors ${
+                o.key === value ? "text-blue-400" : "text-neutral-300"
+              }`}
+            >
+              {o.label}
+              <span className="ml-1 text-[10px] text-neutral-600">{o.key}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

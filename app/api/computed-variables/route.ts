@@ -15,8 +15,13 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const variable = await prisma.computedVariable.create({
-      data: {
+    const variable = await prisma.computedVariable.upsert({
+      where: { name: body.name },
+      update: {
+        inputs: body.inputs,
+        expression: body.expression,
+      },
+      create: {
         name: body.name,
         inputs: body.inputs,
         expression: body.expression,
