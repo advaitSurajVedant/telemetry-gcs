@@ -100,6 +100,7 @@ function ComputedVariableCard({
   onRemove: () => void;
 }) {
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const handleTest = () => {
     try {
@@ -131,9 +132,21 @@ function ComputedVariableCard({
             key: 0.{variable.name}
           </span>
         </div>
-        <button onClick={onRemove} className="text-[10px] text-red-400 hover:text-red-300 transition-all duration-150 active:scale-95">
+        <button onClick={() => setConfirmRemove(true)} className="text-[10px] text-red-400 hover:text-red-300 transition-all duration-150 active:scale-95">
           Remove
         </button>
+        {confirmRemove && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => setConfirmRemove(false)}>
+            <div className="bg-neutral-800 border border-neutral-600 rounded-lg p-5 shadow-xl max-w-xs w-full mx-4" onClick={(e) => e.stopPropagation()}>
+              <p className="text-sm text-neutral-200 mb-1">Delete Function</p>
+              <p className="text-xs text-neutral-400 mb-4">Are you sure you want to delete <strong>{variable.name}</strong>? This will also remove it from the database.</p>
+              <div className="flex justify-end gap-2">
+                <button onClick={() => setConfirmRemove(false)} className="text-xs px-3 py-1.5 rounded bg-neutral-700 hover:bg-neutral-600 text-neutral-300 transition-all duration-150">Cancel</button>
+                <button onClick={() => { onRemove(); setConfirmRemove(false); }} className="text-xs px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white transition-all duration-150">Delete</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="px-3 py-2 space-y-1">

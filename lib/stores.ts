@@ -105,6 +105,7 @@ export const useSchemaStore = create<SchemaStoreState>((set, get) => ({
     set((state) => {
       const next = state.schemas.filter((s) => s.commandId !== commandId);
       persistSchemas(next);
+      fetch(`/api/schemas?commandId=${commandId}`, { method: "DELETE" }).catch(() => {});
       return { schemas: next };
     }),
   setSchemas: (schemas) => {
@@ -266,6 +267,7 @@ export const useActionStore = create<ActionStoreState>((set, get) => ({
     set((state) => {
       const next = state.commands.filter((c) => c.commandId !== commandId);
       persistActions(next);
+      fetch(`/api/action-commands?commandId=${commandId}`, { method: "DELETE" }).catch(() => {});
       return { commands: next };
     }),
   loadFromStorage: () => {
